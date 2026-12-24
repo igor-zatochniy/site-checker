@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:17-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       POSTGRES_USER: ${POSTGRES_USER}
@@ -18,6 +19,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:4-management-alpine
+    restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
@@ -25,13 +27,15 @@ services:
       - "127.0.0.1:5672:5672"
       - "127.0.0.1:15672:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 6
+      start_period: 30s
 
   api:
     build: .
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-local}
       APP_ROLE: api
@@ -53,6 +57,7 @@ services:
 
   scheduler:
     build: .
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-local}
       APP_ROLE: scheduler
@@ -77,6 +82,7 @@ services:
 
   worker:
     build: .
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-local}
       APP_ROLE: worker
@@ -96,6 +102,7 @@ services:
   alert-dispatcher:
     profiles: ["alerts"]
     build: .
+    restart: unless-stopped
     environment:
       APP_ENV: ${APP_ENV:-local}
       APP_ROLE: alert-dispatcher

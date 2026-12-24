@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -118,13 +119,19 @@ func (c *Checker) CheckMonitor(ctx context.Context, monitor Monitor) CheckResult
 	return result
 }
 
+// storableText makes text from remote servers acceptable for PostgreSQL,
+// which rejects invalid UTF-8 and NUL bytes in TEXT and JSONB values.
+func storableText(value string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(value, "\uFFFD"), "\x00", "")
+}
+
 func CheckRecordFromResult(result CheckResult) CheckRecord {
 	return CheckRecord{
 		ID:         newID("check"),
 		MonitorID:  result.MonitorID,
 		StatusCode: result.StatusCode,
 		LatencyMS:  result.Duration.Milliseconds(),
-		Error:      result.Error,
+		Error:      storableText(result.Error),
 		Success:    result.Healthy,
 		CheckedAt:  result.CheckedAt.UTC(),
 	}

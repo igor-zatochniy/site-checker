@@ -356,6 +356,57 @@ func TestRunQueueWorkersRetriesFromPersistedFailedState(t *testing.T) {
 	}
 }
 
+func TestHandleQueueDeliveryLogsWhyCheckResultWasNotStored(t *testing.T) {
+	ctx := t.Context()
+	client := &http.Client{Transport: checkerRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("connection refused")
+	})}
+	cfg := testCheckerConfig(t)
+	cfg.AllowedPorts = map[int]struct{}{443: {}}
+	metrics := NewMetrics("test", "commit", "date", 0)
+	repo := &retryOnceRepository{
+		InMemoryMonitorRepository: NewInMemoryMonitorRepository(NewNetworkPolicy(cfg)),
+		failNextAddCheck:          true,
+	}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	service := NewMonitorService(repo, NewChecker(client, cfg, metrics), metrics, AlertPolicy{}, logger)
+	monitor, err := service.Create(ctx, MonitorInput{
+		URL:             "https://example.com",
+		IntervalSeconds: 60,
+		TimeoutSeconds:  5,
+		ExpectedStatus:  200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := service.ClaimDueJobs(ctx, 1, time.Minute, defaultMaxJobAttempts)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claimed = %+v error = %v, want one job", claimed, err)
+	}
+
+	acked := false
+	delivery := QueueDelivery{
+		Job:       CheckJobMessage{JobID: claimed[0].ID, MonitorID: monitor.ID, Attempt: 1},
+		Retryable: true,
+		Ack: func(context.Context) error {
+			acked = true
+			return nil
+		},
+	}
+	if err := handleQueueDelivery(ctx, 1, service, delivery, time.Minute, logger); err != nil {
+		t.Fatal(err)
+	}
+	if !acked {
+		t.Fatal("delivery was not acknowledged after persisting retry state")
+	}
+	for _, want := range []string{"Failed to store check result", "transient storage failure", monitor.ID, claimed[0].ID} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("log does not contain %q: %s", want, logs.String())
+		}
+	}
+}
+
 func TestHandleQueueDeliveryDoesNotRetryBeforeLeaseStateChanges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()

@@ -200,6 +200,66 @@ func TestMonitorStoreResolvesIncidentWhenCheckSemanticsChange(t *testing.T) {
 	}
 }
 
+func TestMonitorStoreResolvesIncidentWhenMonitorIsDisabled(t *testing.T) {
+	cfg := testCheckerConfig(t)
+	cfg.AllowedPorts = map[int]struct{}{443: {}}
+	store := NewMonitorStore(NewNetworkPolicy(cfg))
+	monitor, err := store.Create(MonitorInput{
+		URL:             "https://disabled.example",
+		IntervalSeconds: 60,
+		TimeoutSeconds:  5,
+		ExpectedStatus:  200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failure := func(id string) CheckRecord {
+		return CheckRecord{
+			ID:         id,
+			MonitorID:  monitor.ID,
+			StatusCode: 500,
+			Error:      "unexpected status 500",
+			CheckedAt:  time.Now().UTC(),
+		}
+	}
+	addStoreManualCheck(t, store, monitor.ID, failure("failure_before_disable"))
+	open, total := store.ListIncidents(incidentStatusOpen, 0, 10)
+	if total != 1 || len(open) != 1 {
+		t.Fatalf("open incidents before disable = %+v total=%d, want 1", open, total)
+	}
+	oldIncidentID := open[0].ID
+
+	interval := 120
+	if _, err := store.Update(monitor.ID, MonitorPatch{IntervalSeconds: &interval}); err != nil {
+		t.Fatal(err)
+	}
+	if _, total = store.ListIncidents(incidentStatusOpen, 0, 10); total != 1 {
+		t.Fatalf("open incidents after interval change = %d, want the incident to stay open", total)
+	}
+
+	enabled := false
+	if _, err := store.Update(monitor.ID, MonitorPatch{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, total = store.ListIncidents(incidentStatusOpen, 0, 10); total != 0 {
+		t.Fatalf("open incidents after disable = %d, want 0", total)
+	}
+	resolved, total := store.ListIncidents(incidentStatusResolved, 0, 10)
+	if total != 1 || resolved[0].ID != oldIncidentID || resolved[0].ResolvedAt.IsZero() {
+		t.Fatalf("resolved incidents after disable = %+v total=%d", resolved, total)
+	}
+
+	enabled = true
+	if _, err := store.Update(monitor.ID, MonitorPatch{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	addStoreManualCheck(t, store, monitor.ID, failure("failure_after_enable"))
+	open, total = store.ListIncidents(incidentStatusOpen, 0, 10)
+	if total != 1 || open[0].ID == oldIncidentID || open[0].FailureCount != 1 {
+		t.Fatalf("open incidents after re-enable = %+v total=%d, want a new incident", open, total)
+	}
+}
+
 func TestMonitorStoreRecalculatesScheduleWhenIntervalChanges(t *testing.T) {
 	cfg := testCheckerConfig(t)
 	cfg.AllowedPorts = map[int]struct{}{443: {}}

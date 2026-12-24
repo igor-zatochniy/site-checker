@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func testCheckerConfig(t testing.TB) Config {
@@ -111,6 +112,39 @@ func TestCheckerTransportErrorDoesNotPersistURLSecrets(t *testing.T) {
 	}
 	if strings.Contains(result.Error, secretPath) || strings.Contains(result.Error, secretQuery) {
 		t.Fatalf("transport error leaked URL secret: %q", result.Error)
+	}
+}
+
+func TestStoredErrorTextIsAcceptedByPostgreSQL(t *testing.T) {
+	// "\xef\xf0\xe8" is Cyrillic text in windows-1251. Go 1.27 puts such redirect hosts
+	// into lookup errors as raw bytes, while Go 1.26 converts them to ASCII first.
+	const remoteText = "lookup \xef\xf0\xe8.example\x00: no such host"
+	client := &http.Client{Transport: checkerRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New(remoteText)
+	})}
+	result := NewChecker(client, testCheckerConfig(t), nil).Check(t.Context(), CheckJob{URL: "https://example.com"})
+
+	record := CheckRecordFromResult(result)
+	if !utf8.ValidString(record.Error) || strings.Contains(record.Error, "\x00") {
+		t.Fatalf("record error = %q, want valid UTF-8 without NUL bytes", record.Error)
+	}
+	if !strings.HasPrefix(record.Error, "lookup ") || !strings.HasSuffix(record.Error, ".example: no such host") {
+		t.Fatalf("record error lost its readable text: %q", record.Error)
+	}
+
+	const readable = "lookup приклад.example: no such host"
+	if got := CheckRecordFromResult(CheckResult{Error: readable}).Error; got != readable {
+		t.Fatalf("valid error text changed to %q", got)
+	}
+}
+
+func TestStoredAlertErrorKeepsLimitAndValidUTF8(t *testing.T) {
+	got := truncateAlertError("x" + strings.Repeat("я", 4096))
+	if len(got) > 4096 || len(got) < 4090 || !utf8.ValidString(got) {
+		t.Fatalf("truncated alert error has %d bytes, valid UTF-8 = %t", len(got), utf8.ValidString(got))
+	}
+	if got := truncateAlertError("bad \xff byte\x00"); !utf8.ValidString(got) || strings.Contains(got, "\x00") {
+		t.Fatalf("short alert error = %q, want valid UTF-8 without NUL bytes", got)
 	}
 }
 

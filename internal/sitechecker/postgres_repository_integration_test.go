@@ -533,6 +533,7 @@ func TestPostgresMonitorRepositoryLifecycle(t *testing.T) {
 
 	verifyPostgresConfigurationUpdateInvalidatesActiveJob(t, ctx, repo)
 	verifyPostgresUpdateResetsIncidentAndReschedulesInterval(t, ctx, repo)
+	verifyPostgresStoresUnreadableErrorsAndResolvesDisabledIncident(t, ctx, repo)
 	verifyPostgresRetentionDeletesOnlyExpiredTerminalData(t, ctx, repo)
 	verifyPostgresUsesAuthoritativeLifecycleClock(t, ctx, repo)
 	verifyPostgresUsesRecordedTimeForHistoryAndRetention(t, ctx, repo)
@@ -1169,6 +1170,60 @@ func verifyPostgresUpdateResetsIncidentAndReschedulesInterval(
 	}
 	if want := lastCheckedAt.Add(24 * time.Hour); !longer.NextCheckAt.Equal(want) {
 		t.Fatalf("lengthened interval next_check_at = %s, want %s", longer.NextCheckAt, want)
+	}
+}
+
+func verifyPostgresStoresUnreadableErrorsAndResolvesDisabledIncident(
+	t *testing.T,
+	ctx context.Context,
+	repo *PostgresMonitorRepository,
+) {
+	t.Helper()
+	monitor, err := repo.Create(ctx, MonitorInput{
+		URL:             "https://unreadable-error.example.com",
+		IntervalSeconds: 60,
+		TimeoutSeconds:  5,
+		ExpectedStatus:  200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openIncidents := func() (count int) {
+		t.Helper()
+		if err := repo.pool.QueryRow(ctx, `
+			SELECT count(*) FROM incidents WHERE monitor_id = $1 AND status = 'open'
+		`, monitor.ID).Scan(&count); err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+
+	record := CheckRecordFromResult(CheckResult{
+		MonitorID: monitor.ID,
+		Error:     "lookup \xef\xf0\xe8.example\x00: no such host",
+		CheckedAt: time.Now(),
+	})
+	processPostgresManualCheck(t, ctx, repo, monitor.ID, record, AlertPolicy{Enabled: true, FailureThreshold: 1, Cooldown: time.Hour})
+	if got := openIncidents(); got != 1 {
+		t.Fatalf("open incidents after unreadable error = %d, want 1", got)
+	}
+	var alerts int
+	if err := repo.pool.QueryRow(ctx, `SELECT count(*) FROM alert_outbox WHERE monitor_id = $1`, monitor.ID).Scan(&alerts); err != nil {
+		t.Fatal(err)
+	}
+	if alerts != 1 {
+		t.Fatalf("alerts after unreadable error = %d, want 1", alerts)
+	}
+
+	enabled := false
+	if _, err := repo.Update(ctx, monitor.ID, MonitorPatch{Enabled: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if got := openIncidents(); got != 0 {
+		t.Fatalf("open incidents after disable = %d, want 0", got)
+	}
+	if err := repo.Delete(ctx, monitor.ID); err != nil {
+		t.Fatal(err)
 	}
 }
 

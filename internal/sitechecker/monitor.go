@@ -360,6 +360,7 @@ func (s *MonitorStore) Update(id string, patch MonitorPatch) (Monitor, error) {
 	} else {
 		updated.Status = monitorStatusDisabled
 		s.finishActiveJobLocked(id, checkJobStatusDead, "monitor disabled", now)
+		s.resolveOpenIncidentLocked(id, now)
 	}
 	if checkSemanticsChanged {
 		updated.LastStatusCode = 0

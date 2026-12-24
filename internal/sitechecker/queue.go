@@ -832,8 +832,18 @@ func (q *RabbitMQQueue) consumeSession(ctx context.Context, deliveries chan<- Qu
 				}
 				return q.deadLetter(ctx, msg)
 			}
-			queueDelivery.Requeue = func(context.Context) error {
-				return msg.Nack(false, true)
+			queueDelivery.Requeue = func(ctx context.Context) error {
+				// Quorum queues dead-letter a message after a bounded number of requeues
+				// (20 by default since RabbitMQ 4), which would strand its queued job.
+				// A fresh copy resets that counter; persisted job state fences duplicates.
+				if err := q.Publish(ctx, job); err != nil {
+					slog.Warn("Failed to republish requeued job; returning the original delivery", "job_id", job.JobID, "error", err)
+					return msg.Nack(false, true)
+				}
+				if err := msg.Ack(false); err != nil {
+					slog.Warn("Failed to ack republished job; the broker will redeliver a duplicate", "job_id", job.JobID, "error", err)
+				}
+				return nil
 			}
 
 			select {

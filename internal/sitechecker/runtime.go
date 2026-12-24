@@ -305,6 +305,15 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 	record := CheckRecordFromResult(result)
 	record.JobID = delivery.Job.JobID
 	if err := service.StoreCheckResult(ctx, record, result, lease); err != nil {
+		if ctx.Err() == nil && !errors.Is(err, ErrStaleJob) && !errors.Is(err, ErrMonitorNotFound) {
+			logger.Warn("Failed to store check result",
+				"worker", workerID,
+				"monitor_id", delivery.Job.MonitorID,
+				"job_id", delivery.Job.JobID,
+				"attempt", delivery.Job.Attempt,
+				"error", err,
+			)
+		}
 		if delivery.Retryable {
 			if stateErr := retryJobStateTransition(ctx, func(ctx context.Context) error {
 				return service.MarkJobFailed(ctx, lease, "result persistence failed", checkJobRetryDelay(delivery.Job.Attempt))

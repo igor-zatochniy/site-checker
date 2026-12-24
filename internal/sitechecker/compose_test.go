@@ -34,6 +34,28 @@ func TestDockerComposeUsesExplicitConnectionURLs(t *testing.T) {
 	}
 }
 
+func TestDockerComposeRestartsServicesAndWaitsForBrokerPort(t *testing.T) {
+	var compose struct {
+		Services map[string]struct {
+			Restart     string
+			Healthcheck struct{ Test []string }
+		}
+	}
+	if err := yaml.Unmarshal([]byte(readTestFile(t, filepath.Join("..", "..", "docker-compose.yml"))), &compose); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"postgres", "rabbitmq", "api", "scheduler", "worker", "alert-dispatcher"} {
+		if got := compose.Services[name].Restart; got != "unless-stopped" {
+			t.Fatalf("%s restart policy = %q, want unless-stopped because the application exits on fatal errors", name, got)
+		}
+	}
+	// "ping" succeeds before RabbitMQ accepts AMQP connections.
+	healthcheck := strings.Join(compose.Services["rabbitmq"].Healthcheck.Test, " ")
+	if !strings.Contains(healthcheck, "check_port_connectivity") {
+		t.Fatalf("rabbitmq healthcheck = %q, want a listener connectivity check", healthcheck)
+	}
+}
+
 func TestDockerComposePreservesCredentials(t *testing.T) {
 	if os.Getenv("COMPOSE_RENDER_TEST") != "1" {
 		t.Skip("set COMPOSE_RENDER_TEST=1 to validate rendered connection URLs with Docker Compose")

@@ -67,8 +67,11 @@ func NewSecureTransport(cfg Config, policy *NetworkPolicy) *http.Transport {
 }
 
 func NewCheckHTTPClient(cfg Config, policy *NetworkPolicy) *http.Client {
+	transport := NewSecureTransport(cfg, policy)
+	// A reused connection would hide DNS, TCP, and TLS failures from the next check.
+	transport.DisableKeepAlives = true
 	return &http.Client{
-		Transport:     NewSecureTransport(cfg, policy),
+		Transport:     transport,
 		CheckRedirect: policy.CheckRedirect,
 	}
 }

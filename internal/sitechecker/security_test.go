@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,6 +136,59 @@ func TestNetworkPolicyFallsBackAfterPerAddressTimeout(t *testing.T) {
 	}
 	if len(dialer.addresses) != 2 || dialer.addresses[1] != "1.1.1.1:443" {
 		t.Fatalf("dial attempts = %v, want timed-out first IP then healthy second IP", dialer.addresses)
+	}
+}
+
+func TestCheckClientOpensNewConnectionForEveryCheck(t *testing.T) {
+	for _, enableHTTP2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2=%t", enableHTTP2), func(t *testing.T) {
+			var opened atomic.Int32
+			target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if gotHTTP2 := r.ProtoMajor == 2; gotHTTP2 != enableHTTP2 {
+					t.Errorf("request protocol = %s, want HTTP/2 = %t", r.Proto, enableHTTP2)
+				}
+				_, _ = w.Write([]byte("ok"))
+			}))
+			target.EnableHTTP2 = enableHTTP2
+			target.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+				if state == http.StateNew {
+					opened.Add(1)
+				}
+			}
+			target.StartTLS()
+			defer target.Close()
+
+			parsed, err := url.Parse(target.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			port, err := strconv.Atoi(parsed.Port())
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := testCheckerConfig(t)
+			cfg.AllowPrivateNetworks = true
+			cfg.AllowedPorts = map[int]struct{}{port: {}}
+			client := NewCheckHTTPClient(cfg, NewNetworkPolicy(cfg))
+			client.Transport.(*http.Transport).TLSClientConfig.RootCAs = target.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+			checker := NewChecker(client, cfg, nil)
+
+			for range 3 {
+				if result := checker.Check(t.Context(), CheckJob{URL: target.URL}); !result.Healthy {
+					t.Fatalf("check failed: %s", result.Error)
+				}
+			}
+			if got := opened.Load(); got != 3 {
+				t.Fatalf("connections opened for 3 checks = %d, want 3", got)
+			}
+
+			if err := target.Listener.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if result := checker.Check(t.Context(), CheckJob{URL: target.URL}); result.Healthy {
+				t.Fatal("check passed although the target refuses new connections")
+			}
+		})
 	}
 }
 

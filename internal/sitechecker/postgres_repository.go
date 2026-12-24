@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -243,7 +244,7 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 	if err != nil {
 		return Monitor{}, err
 	}
-	if checkSemanticsChanged {
+	if !updated.Enabled || checkSemanticsChanged {
 		if _, err := tx.Exec(ctx, `
 			UPDATE incidents
 			SET status = $2,
@@ -1198,10 +1199,12 @@ func (r *PostgresMonitorRepository) MarkAlertFailed(ctx context.Context, id, lea
 
 func truncateAlertError(value string) string {
 	const maxAlertErrorBytes = 4096
+	value = storableText(value)
 	if len(value) <= maxAlertErrorBytes {
 		return value
 	}
-	return value[:maxAlertErrorBytes]
+	// The byte limit can split a multi-byte character, so drop the incomplete tail.
+	return strings.ToValidUTF8(value[:maxAlertErrorBytes], "")
 }
 
 type pgxQueryRower interface {

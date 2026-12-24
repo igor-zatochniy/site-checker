@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -547,9 +548,10 @@ func (p *halfOpenRabbitMQProxy) untrack(connections ...net.Conn) {
 	}
 }
 
-func execRabbitMQControl(t *testing.T, ctx context.Context, container testcontainers.Container, command string) {
+func execRabbitMQControl(t *testing.T, ctx context.Context, container testcontainers.Container, args ...string) {
 	t.Helper()
-	exitCode, output, err := container.Exec(ctx, []string{"rabbitmqctl", command})
+	command := strings.Join(args, " ")
+	exitCode, output, err := container.Exec(ctx, append([]string{"rabbitmqctl"}, args...))
 	if err != nil {
 		t.Fatalf("rabbitmqctl %s: %v", command, err)
 	}
@@ -623,6 +625,89 @@ func TestRabbitMQQueueRepairsUnroutablePublish(t *testing.T) {
 	}
 	if err := delivery.Ack(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRabbitMQInfrastructureRequeueSurvivesDeliveryLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+
+	rabbit, err := testcontainers.Run(ctx,
+		integrationRabbitMQImage,
+		testcontainers.WithEnv(map[string]string{
+			"RABBITMQ_DEFAULT_USER": "site_checker",
+			"RABBITMQ_DEFAULT_PASS": "site_checker",
+		}),
+		testcontainers.WithExposedPorts("5672/tcp"),
+		testcontainers.WithWaitStrategy(
+			wait.ForLog("Server startup complete").WithStartupTimeout(2*time.Minute),
+			wait.ForListeningPort("5672/tcp"),
+		),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := testcontainers.TerminateContainer(rabbit); err != nil {
+			t.Logf("failed to terminate rabbitmq container: %v", err)
+		}
+	}()
+
+	const deliveryLimit = 3
+	execRabbitMQControl(t, ctx, rabbit, "add_vhost", "quorum", "--default-queue-type", "quorum")
+	execRabbitMQControl(t, ctx, rabbit, "set_permissions", "-p", "quorum", "site_checker", ".*", ".*", ".*")
+	execRabbitMQControl(t, ctx, rabbit, "set_policy", "-p", "quorum", "delivery-limit", ".*",
+		fmt.Sprintf(`{"delivery-limit":%d}`, deliveryLimit), "--apply-to", "queues")
+
+	endpoint, err := rabbit.PortEndpoint(ctx, "5672/tcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue, err := NewRabbitMQQueue(Config{
+		RabbitMQURL:         fmt.Sprintf("amqp://site_checker:site_checker@%s/quorum", endpoint),
+		QueueName:           "site_checker.integration.quorum.checks",
+		DeadLetterQueueName: "site_checker.integration.quorum.checks.dead",
+		QueuePrefetch:       1,
+		MaxJobAttempts:      2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queue.Close()
+	deliveries, _, err := queue.Consume(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	job := CheckJobMessage{
+		JobID:      "job_integration_delivery_limit",
+		MonitorID:  "mon_integration",
+		Attempt:    1,
+		EnqueuedAt: time.Now().UTC(),
+	}
+	if err := queue.Publish(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	for requeue := range deliveryLimit * 3 {
+		delivery := receiveRabbitDelivery(t, deliveries)
+		if delivery.Job.JobID != job.JobID || delivery.Job.Attempt != job.Attempt {
+			t.Fatalf("delivery %d = %+v, want the original job and attempt", requeue, delivery.Job)
+		}
+		if err := delivery.Requeue(ctx); err != nil {
+			t.Fatalf("requeue %d: %v", requeue, err)
+		}
+	}
+	if err := receiveRabbitDelivery(t, deliveries).Ack(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{queue.queueName, queue.dlqName} {
+		depth, err := rabbitQueueDepth(queue.url, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if depth != 0 {
+			t.Fatalf("queue %s holds %d messages after the job was processed, want 0", name, depth)
+		}
 	}
 }
 
