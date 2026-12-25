@@ -66,6 +66,9 @@ export const isLate = (monitor) => monitor.enabled && roundsMissed(monitor, moni
 const roundsMissed = (monitor, last) =>
   Date.now() - time(last) > (monitor.interval_seconds * 2 + monitor.timeout_seconds + 90) * 1000;
 
+// On a person's own computer there is no server to talk about.
+export const onDesktop = () => Boolean(state.settings?.desktop);
+
 export const findSite = (id) => state.overview?.items.find((item) => item.monitor.id === id);
 
 let refreshing = null;
@@ -100,9 +103,12 @@ export async function checkNow(monitor) {
   try {
     const previous = (await api.checks(monitor.id, 1)).items[0]?.id;
     await api.checkNow(monitor.id);
-    const deadline = Date.now() + (monitor.timeout_seconds + 20) * 1000;
-    while (Date.now() < deadline) {
+    const start = Date.now();
+    while (Date.now() < start + (monitor.timeout_seconds + 20) * 1000) {
       await pause(700);
+      // A computer without internet skips checks, so there is nothing to wait for.
+      if (onDesktop() && Date.now() - state.overviewAt > 3000) await refresh();
+      if (state.overview?.offline && state.overviewAt > start + monitor.timeout_seconds * 1000) return null;
       const latest = (await api.checks(monitor.id, 1)).items[0];
       if (latest && latest.id !== previous) return latest;
     }
@@ -112,6 +118,8 @@ export async function checkNow(monitor) {
     changed();
   }
 }
+
+export const noResult = (fallback) => (state.overview?.offline ? 'This computer is offline, so nothing was checked.' : fallback);
 
 // Runs a task for each item, a few at a time, and keeps the order of results.
 export async function inParallel(items, task, width = 4) {

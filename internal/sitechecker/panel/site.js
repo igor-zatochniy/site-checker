@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { state, changed, refresh, checkNow, statusOf, threshold, isLate } from './store.js';
+import { state, changed, refresh, checkNow, statusOf, threshold, isLate, onDesktop, noResult } from './store.js';
 import { bars, copyAndSay, hidden, icons, openDialog, say, shell } from './parts.js';
 import { failure } from './sites.js';
 import { connected, trouble } from './alerts.js';
@@ -55,7 +55,7 @@ function headline(status, monitor, incident) {
 function summary(status, monitor, incident) {
   const last = format.time(monitor.last_checked_at);
   if (status === 'paused') return 'No checks and no messages until you resume them';
-  if (isLate(monitor)) return `${last ? `The last result came ${format.when(last)}` : 'No results so far'}. Restart Site Checker on the server`;
+  if (isLate(monitor)) return `${last ? `The last result came ${format.when(last)}` : 'No results so far'}. Restart Site Checker${onDesktop() ? '' : ' on the server'}`;
   if (status === 'new' || !last) return 'The result arrives in a few seconds';
   if (status === 'up') return `Answered in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   const { short } = format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds);
@@ -91,7 +91,7 @@ async function runCheck(monitor) {
   try {
     const result = await checkNow(monitor);
     await Promise.all([load(), refresh()]);
-    if (!result) say('The check is still in the queue. The result appears here.');
+    if (!result) say(noResult('The check is still in the queue. The result appears here.'));
     else say(result.success ? `${name} answered in ${format.milliseconds(result.latency_ms)}.` : `Still not healthy: ${reasonOf(result, monitor).short}.`);
   } catch (error) {
     say(failure(error, 'The check did not start. Try again.'));

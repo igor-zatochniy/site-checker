@@ -179,6 +179,8 @@ type MonitorStore struct {
 	processedJobs         map[string]struct{}
 	processedJobOrder     []string
 	processedJobHead      int
+	alerts                []*storedAlert
+	historyLimit          int
 }
 
 func NewMonitorStore(policy *NetworkPolicy) *MonitorStore {
@@ -195,6 +197,7 @@ func NewMonitorStore(policy *NetworkPolicy) *MonitorStore {
 		resolvedIncidentOrder: make([]string, 0, maxRetainedResolvedIncidents),
 		processedJobs:         make(map[string]struct{}),
 		processedJobOrder:     make([]string, 0, maxProcessedJobIDs),
+		historyLimit:          maxChecksPerMonitor,
 	}
 }
 
@@ -433,6 +436,7 @@ func (s *MonitorStore) Delete(id string) error {
 			delete(s.incidents, incidentID)
 		}
 	}
+	s.alerts = slices.DeleteFunc(s.alerts, func(alert *storedAlert) bool { return alert.MonitorID == id })
 	return nil
 }
 
@@ -861,6 +865,10 @@ func (s *MonitorStore) finishActiveJobLocked(monitorID, status, lastError string
 }
 
 func (s *MonitorStore) AddCheck(record CheckRecord, lease ProcessingLease) (Monitor, error) {
+	return s.AddCheckWithAlerts(record, lease, AlertPolicy{})
+}
+
+func (s *MonitorStore) AddCheckWithAlerts(record CheckRecord, lease ProcessingLease, alertPolicy AlertPolicy) (Monitor, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -908,11 +916,13 @@ func (s *MonitorStore) AddCheck(record CheckRecord, lease ProcessingLease) (Moni
 	s.byID[record.MonitorID] = monitor
 
 	records := append(s.checks[record.MonitorID], record)
-	if len(records) > maxChecksPerMonitor {
-		records = records[len(records)-maxChecksPerMonitor:]
+	if len(records) > s.historyLimit {
+		records = records[len(records)-s.historyLimit:]
 	}
 	s.checks[record.MonitorID] = records
-	s.updateIncident(record, now)
+	if incident, changed := s.updateIncident(record, now); changed {
+		s.alertAboutIncidentLocked(incident, record, monitor.URL, alertPolicy, now)
+	}
 	return monitor, nil
 }
 
@@ -950,11 +960,12 @@ func (s *MonitorStore) rememberTerminalJobLocked(jobID string) {
 	}
 }
 
-func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) {
+// updateIncident returns the incident that the check opened, continued, or closed.
+func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) (Incident, bool) {
 	if record.Success {
 		incidentID, exists := s.openIncidentByMonitor[record.MonitorID]
 		if !exists {
-			return
+			return Incident{}, false
 		}
 		incident := s.incidents[incidentID]
 		incident.Status = incidentStatusResolved
@@ -963,7 +974,7 @@ func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) {
 		s.incidents[incidentID] = incident
 		delete(s.openIncidentByMonitor, record.MonitorID)
 		s.rememberResolvedIncidentLocked(incidentID)
-		return
+		return incident, true
 	}
 
 	lastError := record.Error
@@ -978,7 +989,7 @@ func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) {
 		incident.LastError = lastError
 		incident.UpdatedAt = now
 		s.incidents[incidentID] = incident
-		return
+		return incident, true
 	}
 
 	incident := Incident{
@@ -994,6 +1005,7 @@ func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) {
 	}
 	s.incidents[incident.ID] = incident
 	s.openIncidentByMonitor[record.MonitorID] = incident.ID
+	return incident, true
 }
 
 func (s *MonitorStore) rememberResolvedIncidentLocked(incidentID string) {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
@@ -26,7 +27,18 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 	if err != nil {
 		return fmt.Errorf("invalid configuration: %w", err)
 	}
+	return runConfigured(parentCtx, cfg, version, commit, buildDate, nil, logger)
+}
 
+// runConfigured runs the program until the context ends. It calls ready with
+// the address of the panel as soon as the panel answers.
+func runConfigured(parentCtx context.Context, cfg Config, version, commit, buildDate string, ready func(address string), logger *slog.Logger) error {
+	if cfg.StorageType == storageTypeFile {
+		var err error
+		if cfg, err = loadAlertSettings(cfg); err != nil {
+			return fmt.Errorf("load settings: %w", err)
+		}
+	}
 	policy := NewNetworkPolicy(cfg)
 	if cfg.AlertWebhookURL != "" {
 		if err := policy.ValidateURL(cfg.AlertWebhookURL); err != nil {
@@ -44,6 +56,7 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 
 	seedLinks := []string{}
 	if roleEnabled(cfg.AppRole, "scheduler") {
+		var err error
 		seedLinks, err = LoadSeedLinks(cfg)
 		if err != nil {
 			return fmt.Errorf("load seed links: %w", err)
@@ -72,20 +85,26 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 
 	checkClient := NewCheckHTTPClient(cfg, policy)
 	checker := NewChecker(checkClient, cfg, metrics)
-	alertPolicy := AlertPolicy{
-		Enabled:          len(cfg.AlertChannels()) > 0,
-		Channels:         cfg.AlertChannels(),
-		FailureThreshold: cfg.AlertFailureThreshold,
-		Cooldown:         cfg.AlertCooldown,
+	service := NewMonitorService(repo, checker, metrics, NewAlertPolicy(cfg), logger)
+	if cfg.Desktop {
+		service.WatchConnection(NewInternetConnection())
 	}
-	service := NewMonitorService(repo, checker, metrics, alertPolicy, logger)
 	service.updateTotalLinks(ctx)
 	api := NewAPIHandlerWithTimeout(service, cfg.APIKey, logger, cfg.DatabaseOperationTimeout)
-	api.SetPanelSettings(NewPanelSettings(cfg, version))
 	alertClient := &http.Client{Transport: NewSecureTransport(cfg, policy), Timeout: cfg.AlertDeliveryTimeout}
-	alertChannels := NewAlertChannels(cfg, alertClient)
-	api.SetAlertChannels(alertChannels)
+	applyAlertSettings := func(cfg Config) {
+		service.SetAlertPolicy(NewAlertPolicy(cfg))
+		api.SetAlertChannels(NewAlertChannels(cfg, alertClient))
+		api.SetPanelSettings(NewPanelSettings(cfg, version))
+	}
+	applyAlertSettings(cfg)
 	api.SetTelegramClient(NewTelegramClient(cfg.UserAgent, alertClient))
+	alertsEditable := cfg.StorageType == storageTypeFile
+	if alertsEditable {
+		api.SetAlertSettings(&AlertSettings{
+			path: filepath.Join(cfg.DataDir, settingsFileName), cfg: cfg, client: alertClient, apply: applyAlertSettings,
+		})
+	}
 	var retentionRepo RetentionRepository
 	if cfg.RetentionEnabled {
 		var ok bool
@@ -96,7 +115,7 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 	}
 
 	var alertRepo AlertOutboxRepository
-	if roleEnabled(cfg.AppRole, "alert-dispatcher") && len(alertChannels) > 0 {
+	if roleEnabled(cfg.AppRole, "alert-dispatcher") && (alertsEditable || len(cfg.AlertChannels()) > 0) {
 		var ok bool
 		alertRepo, ok = repo.(AlertOutboxRepository)
 		if !ok {
@@ -126,7 +145,7 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 		cancel()
 	}
 	if cfg.HealthAddr != "" {
-		_, httpDone, err := RunHTTPServer(ctx, cfg, metrics, api, roleEnabled(cfg.AppRole, "api"), BuildReadinessDependencies(cfg, repo, queue), logger)
+		server, httpDone, err := RunHTTPServer(ctx, cfg, metrics, api, roleEnabled(cfg.AppRole, "api"), BuildReadinessDependencies(cfg, repo, queue), logger)
 		if err != nil {
 			return fmt.Errorf("start HTTP server: %w", err)
 		}
@@ -138,6 +157,9 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 				reportFatal(err)
 			}
 		}()
+		if ready != nil {
+			ready(server.Addr)
+		}
 	}
 
 	logger.Info("Site Checker started",
@@ -153,7 +175,7 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 		"seed_links", len(seedLinks),
 		"health_addr", cfg.HealthAddr,
 		"pprof_enabled", cfg.EnablePprof,
-		"alerts_enabled", alertPolicy.Enabled,
+		"alerts_enabled", len(cfg.AlertChannels()) > 0,
 	)
 
 	if queue != nil && roleEnabled(cfg.AppRole, "scheduler") {
@@ -177,7 +199,7 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			RunAlertDispatcher(ctx, alertRepo, alertChannels, cfg, metrics, logger)
+			RunAlertDispatcher(ctx, alertRepo, &api.alerts, cfg, metrics, logger)
 		}()
 	}
 	if retentionRepo != nil {

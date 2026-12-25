@@ -2,13 +2,16 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
 import { state, changed } from './store.js';
-import { closeButton, contactLink, contactName, copy, openDialog } from './parts.js';
+import { closeButton, contactLink, contactName, copy, openDialog, say } from './parts.js';
 
 const NAMES = { telegram: 'Telegram', webhook: 'your webhook' };
 const START = 'docker compose --profile alerts up --build -d';
 
 export const connected = () => Boolean(state.settings?.alerts.enabled);
 export const trouble = () => state.overview?.alert_trouble || null;
+
+// Without a server there is no .env file: the panel keeps the settings itself.
+const editable = () => Boolean(state.settings?.alerts.editable);
 
 const places = () => (state.settings?.alerts.channels || []).map((channel) => NAMES[channel] || channel).join(' and ');
 
@@ -25,15 +28,16 @@ export function rule() {
 const REMEDIES = [
   [/blocked by the user/i, 'The bot is blocked. Open it in Telegram and press Start.'],
   [/kicked|not a member/i, 'The bot is not in the group any more. Add it again.'],
-  [/chat not found/i, 'Telegram does not know this chat. Write something to the bot, then check TELEGRAM_CHAT_ID on the server.'],
-  [/unauthorized|status 404: not found/i, 'Telegram does not accept the token. Check TELEGRAM_BOT_TOKEN on the server.'],
-  [/reach telegram/i, 'The server cannot reach Telegram.'],
+  [/chat not found/i, 'Telegram does not know this chat. Write something to the bot, then check TELEGRAM_CHAT_ID on the server.', 'Telegram does not know this chat. Write something to the bot, then connect it again.'],
+  [/unauthorized|status 404: not found/i, 'Telegram does not accept the token. Check TELEGRAM_BOT_TOKEN on the server.', 'Telegram does not accept the token any more. Connect the bot again.'],
+  [/reach telegram/i, 'The server cannot reach Telegram.', 'This computer cannot reach Telegram.'],
 ];
 
 function remedy(error) {
+  if (!error && editable()) return 'They are waiting to be sent.';
   if (!error) return `The service that sends them is not running. Start it on the server: “${START}”.`;
   const known = REMEDIES.find(([pattern]) => pattern.test(error));
-  return known ? known[1] : `The answer was: ${error.replace(/^alert \w+ returned (status \d+)(: )?/, (_, status, more) => (more ? '' : status))}.`;
+  return known ? (editable() && known[2]) || known[1] : `The answer was: ${error.replace(/^alert \w+ returned (status \d+)(: )?/, (_, status, more) => (more ? '' : status))}.`;
 }
 
 export function alertsNotice() {
@@ -78,17 +82,31 @@ function connectedView(controls, form) {
     h('div', { class: 'dialog-head' }, h('h2', { id: 'alerts-title' }, form.wasConnected ? 'Messages about outages' : 'Messages are connected'), closeButton(controls)),
     h('p', {}, rule()),
     stuck ? h('p', { class: 'result result-bad' }, h('strong', {}, `${format.plural(stuck.count, 'message')} did not arrive since ${format.since(format.time(stuck.since))}`), remedy(stuck.last_error)) : null,
-    h('div', { class: 'dialog-actions' }, h('button', { type: 'button', class: 'button big', onClick: test }, form.testing ? 'Sending' : 'Send a test message')),
+    h('div', { class: 'dialog-actions' },
+      h('button', { type: 'button', class: 'button big', onClick: test }, form.testing ? 'Sending' : 'Send a test message'),
+      editable() ? h('button', { type: 'button', class: 'button big quiet', onClick: () => disconnect(controls) }, 'Disconnect') : null),
     h('div', { role: 'status' }, (form.results || []).map((result) => h('p', { class: result.delivered ? 'result' : 'result result-bad' },
       h('strong', {}, result.delivered ? `Sent to ${NAMES[result.channel]}` : `Not sent${result.channel ? ` to ${NAMES[result.channel]}` : ''}`),
       result.delivered ? (result.channel === 'telegram' ? 'Look at the chat: the message is there.' : 'The address accepted the event.') : remedy(result.error)))),
   ];
 }
 
+async function disconnect(controls) {
+  try {
+    state.settings = await api.disconnectTelegram();
+  } catch (error) {
+    say(error.message || 'Telegram is still connected. Try again.');
+    return;
+  }
+  controls.close();
+  changed();
+  say('Telegram is disconnected. Nobody gets messages about outages now.', { label: 'Connect again', run: openAlerts });
+}
+
 const FIND_ERRORS = {
   invalid_token: 'Telegram does not know this token. Copy it again from @BotFather.',
-  telegram_unreachable: 'The server cannot reach Telegram. Check its internet access and try again.',
-  unreachable: 'The server did not answer. Try again.',
+  telegram_unreachable: 'Telegram does not answer. Check the internet connection and try again.',
+  unreachable: 'Site Checker did not answer. Try again.',
 };
 
 const chatName = (chat) => (chat.type === 'private' ? `${chat.name || 'You'}, private chat` : chat.name || chat.id);
@@ -120,6 +138,21 @@ function setupView(controls, form) {
     update();
   };
 
+  const connect = async () => {
+    if (form.connecting) return;
+    Object.assign(form, { connecting: true, connectError: '' });
+    update();
+    try {
+      state.settings = await api.connectTelegram(form.token.trim(), form.chat);
+      form.results = [{ channel: 'telegram', delivered: true }];
+      changed();
+    } catch (error) {
+      form.connectError = error.code === 'unreachable' ? FIND_ERRORS.unreachable : remedy(error.message);
+    }
+    form.connecting = false;
+    update();
+  };
+
   const ready = Boolean(form.chat);
   const lines = `TELEGRAM_BOT_TOKEN=${ready ? form.token.trim() : '…'}\nTELEGRAM_CHAT_ID=${ready ? form.chat : '…'}\nCOMPOSE_PROFILES=alerts`;
   return [
@@ -138,12 +171,16 @@ function setupView(controls, form) {
             h('div', { class: 'choices is-list' }, form.chats.map((chat) => h('label', { class: 'choice', key: chat.id },
               h('input', { type: 'radio', name: 'chat', checked: form.chat === chat.id, onChange: () => { form.chat = chat.id; update(); } }), h('span', {}, chatName(chat))))))
           : h('p', { class: 'result result-bad' }, h('strong', {}, 'Nobody has written to the bot yet'), 'Open ', link(`https://t.me/${form.bot}`, `@${form.bot}`), ', press Start, then look again.'))),
-      h('li', {}, 'On the server, add these lines to the end of the .env file:', code(lines, ready)),
-      h('li', {}, 'Restart Site Checker there. This window will show when Telegram is connected.', code('docker compose up --build -d')))),
-    h('details', { class: 'other-ways' }, h('summary', {}, 'Slack, email or your own system'),
+      editable()
+        ? h('li', {}, 'Connect it. The first message arrives in the chat right away.',
+          ready ? h('div', { class: 'step-action' }, h('button', { type: 'button', class: 'button', onClick: connect }, form.connecting ? 'Connecting' : 'Connect Telegram')) : null,
+          h('div', { role: 'status' }, form.connectError ? h('p', { class: 'result result-bad' }, h('strong', {}, 'Telegram is not connected'), form.connectError) : null))
+        : [h('li', {}, 'On the server, add these lines to the end of the .env file:', code(lines, ready)),
+          h('li', {}, 'Restart Site Checker there. This window will show when Telegram is connected.', code('docker compose up --build -d'))])),
+    editable() ? null : h('details', { class: 'other-ways' }, h('summary', {}, 'Slack, email or your own system'),
       h('p', { class: 'hint' }, 'Site Checker can send each event to a webhook, for example in n8n or Make. Add these lines instead and restart:'),
       code("ALERT_WEBHOOK_URL='https://your-webhook-address'\nCOMPOSE_PROFILES=alerts")),
-    state.settings?.contact ? h('div', { class: 'offer' },
+    state.settings?.contact && !editable() ? h('div', { class: 'offer' },
       h('div', {}, h('strong', {}, 'Rather not touch the server?'), h('p', {}, `${contactName()} connects Telegram, Slack or email for you.`)),
       h('div', { class: 'offer-actions' }, h('a', { class: 'button', target: '_blank', rel: 'noopener', href: contactLink('Hello! Please connect Site Checker messages for me. I want them in: ') }, `Ask ${contactName()}`))) : null,
   ];

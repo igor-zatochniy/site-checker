@@ -33,6 +33,8 @@ var panelContentTypes = map[string]string{
 // PanelSettings holds non-secret configuration that the panel shows to a
 // signed-in person.
 type PanelSettings struct {
+	// Desktop means that the program runs on the reader's own computer.
+	Desktop bool          `json:"desktop"`
 	Version string        `json:"version"`
 	Alerts  PanelAlerts   `json:"alerts"`
 	Contact *PanelContact `json:"contact,omitempty"`
@@ -41,6 +43,7 @@ type PanelSettings struct {
 type PanelAlerts struct {
 	Enabled          bool     `json:"enabled"`
 	Channels         []string `json:"channels"`
+	Editable         bool     `json:"editable"`
 	FailureThreshold int      `json:"failure_threshold"`
 	CooldownSeconds  int      `json:"cooldown_seconds"`
 }
@@ -54,9 +57,11 @@ func NewPanelSettings(cfg Config, version string) PanelSettings {
 	channels := cfg.AlertChannels()
 	settings := PanelSettings{
 		Version: version,
+		Desktop: cfg.Desktop,
 		Alerts: PanelAlerts{
 			Enabled:          len(channels) > 0,
 			Channels:         append([]string{}, channels...),
+			Editable:         cfg.StorageType == storageTypeFile,
 			FailureThreshold: cfg.AlertFailureThreshold,
 			CooldownSeconds:  int(cfg.AlertCooldown / time.Second),
 		},
@@ -69,7 +74,11 @@ func NewPanelSettings(cfg Config, version string) PanelSettings {
 
 func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, h.panel)
+	settings := h.panel.Load()
+	if settings == nil {
+		settings = &PanelSettings{}
+	}
+	writeJSON(w, http.StatusOK, settings)
 }
 
 type panelAsset struct {

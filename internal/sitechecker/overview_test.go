@@ -127,6 +127,10 @@ func addTestCheck(t *testing.T, ctx context.Context, repo MonitorRepository, mon
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The clock of Windows moves in steps, and real checks never share a moment.
+	for last := time.Now().UnixMicro(); time.Now().UnixMicro() == last; {
+		time.Sleep(time.Millisecond)
+	}
 	record := CheckRecord{ID: newID("check"), JobID: job.ID, MonitorID: monitor.ID, StatusCode: 200, LatencyMS: latency, Success: success, CheckedAt: time.Now().UTC()}
 	if !success {
 		record.StatusCode, record.Error = 503, "unexpected status 503"

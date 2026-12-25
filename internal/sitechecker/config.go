@@ -54,12 +54,15 @@ const (
 	defaultAlertOutboxRetention      = 30 * 24 * time.Hour
 	defaultResolvedIncidentRetention = 365 * 24 * time.Hour
 	processingLeaseSafetyMargin      = 30 * time.Second
+	storageTypeFile                  = "file"
 	minAPIKeyLength                  = 24
 )
 
 type Config struct {
 	AppEnv                    string
 	AppRole                   string
+	DataDir                   string
+	Desktop                   bool
 	StorageType               string
 	DatabaseURL               string
 	DatabaseOperationTimeout  time.Duration
@@ -150,7 +153,14 @@ func LoadConfig() (Config, error) {
 			cfg.StorageType = "postgres"
 		}
 	}
-	cfg.StorageType = validateEnum("STORAGE_TYPE", cfg.StorageType, []string{"memory", "postgres"}, &errs)
+	cfg.StorageType = validateEnum("STORAGE_TYPE", cfg.StorageType, []string{"memory", "postgres", storageTypeFile}, &errs)
+	cfg.DataDir = envString("DATA_DIR", "")
+	if cfg.StorageType == storageTypeFile && cfg.DataDir == "" {
+		errs = append(errs, errors.New("DATA_DIR is required when STORAGE_TYPE=file"))
+	}
+	if cfg.StorageType == storageTypeFile && cfg.AppRole != "all" {
+		errs = append(errs, errors.New("STORAGE_TYPE=file works only with APP_ROLE=all, because one process owns the files"))
+	}
 	cfg.RunMigrations = envBool("RUN_MIGRATIONS", true, &errs)
 	cfg.APIKey = envString("API_KEY", "")
 	cfg.AuthDisabled = envBool("AUTH_DISABLED", false, &errs)
@@ -254,8 +264,8 @@ func LoadConfig() (Config, error) {
 		errs = append(errs, errors.New("TELEGRAM_CHAT_ID must be a number such as 123456789 or -1001234567890, or a public @name"))
 	}
 	alertChannels := cfg.AlertChannels()
-	if len(alertChannels) > 0 && cfg.StorageType != "postgres" {
-		errs = append(errs, errors.New("STORAGE_TYPE=postgres is required when TELEGRAM_BOT_TOKEN or ALERT_WEBHOOK_URL is configured"))
+	if len(alertChannels) > 0 && cfg.StorageType == "memory" {
+		errs = append(errs, errors.New("STORAGE_TYPE=postgres or STORAGE_TYPE=file is required when TELEGRAM_BOT_TOKEN or ALERT_WEBHOOK_URL is configured"))
 	}
 	if cfg.AppRole == "alert-dispatcher" && len(alertChannels) == 0 {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN with TELEGRAM_CHAT_ID, or ALERT_WEBHOOK_URL, is required for APP_ROLE=alert-dispatcher"))

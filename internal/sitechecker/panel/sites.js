@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { state, changed, refresh, checkNow, inParallel, statusOf, threshold, isLate, memory } from './store.js';
+import { state, changed, refresh, checkNow, inParallel, statusOf, threshold, isLate, memory, onDesktop, noResult } from './store.js';
 import { bars, closeButton, hidden, icons, offer, openDialog, say, shell } from './parts.js';
 import { connected, openAlerts, trouble } from './alerts.js';
 
@@ -60,11 +60,17 @@ function banner(all) {
   const [down, failing, fresh, active] = [by('down'), by('failing'), by('new'), all.filter((row) => row.status !== 'paused')];
   const watched = active.filter((row) => row.status !== 'new');
 
+  if (state.unreachable && onDesktop()) {
+    return hero('late', 'Site Checker is closed', 'Nobody checks your sites now. Start it again, and this page goes on by itself.');
+  }
+  if (state.overview.offline && active.length) {
+    return hero('late', 'This computer is offline', 'Your sites may be fine. The checks go on as soon as the internet is back.');
+  }
   if (active.length && active.every((row) => isLate(row.monitor))) {
     const last = Math.max(0, ...active.map((row) => format.time(row.monitor.last_checked_at)?.getTime() || 0));
     return hero('late', 'The checks have stopped', last
-      ? `No results since ${format.since(new Date(last))}, so nobody knows how the sites are now. Restart Site Checker on the server.`
-      : 'No results at all so far. Check that the scheduler and the worker run on the server.');
+      ? `No results since ${format.since(new Date(last))}, so nobody knows how the sites are now. ${onDesktop() ? 'Close Site Checker and start it again.' : 'Restart Site Checker on the server.'}`
+      : onDesktop() ? 'No results at all so far. Close Site Checker and start it again.' : 'No results at all so far. Check that the scheduler and the worker run on the server.');
   }
   if (down.length) {
     const starts = down.map((row) => format.time(row.open_incident.first_failure_at)).filter(Boolean);
@@ -125,7 +131,7 @@ async function check(targets) {
     const [{ value, error }] = results;
     const { name, monitor } = targets[0];
     if (error) return say(failure(error, `${name} was not checked.`));
-    if (!value) return say(`The check of ${name} is still in the queue. The result appears here.`);
+    if (!value) return say(noResult(`The check of ${name} is still in the queue. The result appears here.`));
     return say(value.success ? `${name} answered in ${format.milliseconds(value.latency_ms)}.` : `${name}: ${lowerFirst(format.reason(value.error, value.status_code, monitor.timeout_seconds).short)}.`);
   }
   const done = results.filter(({ value }) => value);
@@ -134,7 +140,7 @@ async function check(targets) {
 }
 
 const lowerFirst = (text) => text[0].toLowerCase() + text.slice(1);
-export const failure = (error, fallback) => (error.code === 'unreachable' ? 'The server does not answer. Nothing was changed.' : fallback);
+export const failure = (error, fallback) => (error.code === 'unreachable' ? `${onDesktop() ? 'Site Checker is closed' : 'The server does not answer'}. Nothing was changed.` : fallback);
 
 async function setEnabled(targets, enabled, { undo = true } = {}) {
   const results = await inParallel(targets, (row) => api.change(row.id, { enabled }));
@@ -184,7 +190,7 @@ async function add(form, update) {
     const name = format.siteName(url);
     if (error.code === 'monitor_exists') return `${name} is already on your list.`;
     if (error.code === 'invalid_monitor') return `${name} cannot be checked. Private networks and unusual ports are closed for safety.`;
-    return `${name} was not added, because the server did not answer. Try again.`;
+    return `${name} was not added, because ${onDesktop() ? 'Site Checker' : 'the server'} did not answer. Try again.`;
   });
   if (added) {
     Object.assign(list, { filter: 'all', query: '' });

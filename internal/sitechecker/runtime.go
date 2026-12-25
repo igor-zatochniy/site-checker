@@ -47,6 +47,15 @@ func NewConfiguredRepository(ctx context.Context, cfg Config, policy *NetworkPol
 		return NewPostgresMonitorRepositoryWithTimeout(pool, policy, cfg.DatabaseOperationTimeout), pool.Close, nil
 	}
 
+	if cfg.StorageType == storageTypeFile {
+		repo, err := OpenFileMonitorRepository(cfg.DataDir, policy, logger)
+		if err != nil {
+			return nil, nil, err
+		}
+		logger.Info("Sites are kept in files", "folder", cfg.DataDir)
+		return repo, repo.Close, nil
+	}
+
 	return NewInMemoryMonitorRepository(policy), func() {}, nil
 }
 
@@ -84,6 +93,9 @@ func RunHTTPServer(
 	}
 
 	server := NewObservabilityServerWithDependencies(cfg.HealthAddr, cfg, metrics, dependencies, registrars...)
+	if cfg.Desktop {
+		server.Handler = onlyThisComputer(server.Handler)
+	}
 	listener, err := net.Listen("tcp", cfg.HealthAddr)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen on %s: %w", cfg.HealthAddr, err)
@@ -304,6 +316,18 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(monitor.TimeoutSeconds)*time.Second)
 	result := service.checker.CheckMonitor(checkCtx, monitor)
 	cancel()
+
+	if service.connection.caused(ctx, result) {
+		// The site may be fine: this computer has no internet. Such a check says
+		// nothing about the site, so it leaves no trace.
+		if err := service.FailProcessing(ctx, lease, "this computer is offline"); err != nil && ctx.Err() == nil && !errors.Is(err, ErrStaleJob) && !errors.Is(err, ErrMonitorNotFound) {
+			logger.Warn("Failed to skip a check without internet", "worker", workerID, "job_id", delivery.Job.JobID, "error", err)
+		}
+		if err := delivery.Ack(ctx); err != nil {
+			logger.Warn("Failed to ack job", "worker", workerID, "job_id", delivery.Job.JobID, "error", err)
+		}
+		return nil
+	}
 
 	record := CheckRecordFromResult(result)
 	record.JobID = delivery.Job.JobID

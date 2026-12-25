@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -11,18 +12,36 @@ type MonitorService struct {
 	repo        MonitorRepository
 	checker     *Checker
 	metrics     *Metrics
-	alertPolicy AlertPolicy
+	alertPolicy atomic.Pointer[AlertPolicy]
+	connection  *InternetConnection
 	logger      *slog.Logger
 }
 
 func NewMonitorService(repo MonitorRepository, checker *Checker, metrics *Metrics, alertPolicy AlertPolicy, logger *slog.Logger) *MonitorService {
-	return &MonitorService{
-		repo:        repo,
-		checker:     checker,
-		metrics:     metrics,
-		alertPolicy: alertPolicy,
-		logger:      logger,
+	service := &MonitorService{
+		repo:    repo,
+		checker: checker,
+		metrics: metrics,
+		logger:  logger,
 	}
+	service.SetAlertPolicy(alertPolicy)
+	return service
+}
+
+// SetAlertPolicy applies to the checks that finish after the call.
+func (s *MonitorService) SetAlertPolicy(policy AlertPolicy) {
+	s.alertPolicy.Store(&policy)
+}
+
+// WatchConnection makes the service ignore failed checks while this computer
+// itself has no internet. Call it before the workers start.
+func (s *MonitorService) WatchConnection(connection *InternetConnection) {
+	s.connection = connection
+}
+
+// Offline reports whether the last failed check was caused by this computer.
+func (s *MonitorService) Offline() bool {
+	return s.connection != nil && s.connection.Offline()
 }
 
 func (s *MonitorService) Count(ctx context.Context) (int, error) {
@@ -127,7 +146,7 @@ func (s *MonitorService) FailProcessing(ctx context.Context, lease ProcessingLea
 }
 
 func (s *MonitorService) StoreCheckResult(ctx context.Context, record CheckRecord, result CheckResult, lease ProcessingLease) error {
-	monitor, err := s.repo.AddCheck(ctx, record, lease, s.alertPolicy)
+	monitor, err := s.repo.AddCheck(ctx, record, lease, *s.alertPolicy.Load())
 	if err != nil {
 		if errors.Is(err, ErrDuplicateJob) {
 			return nil
