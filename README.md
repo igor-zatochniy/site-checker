@@ -2,7 +2,22 @@
 
 [![CI](https://github.com/igor-zatochniy/site-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/igor-zatochniy/site-checker/actions/workflows/ci.yml)
 
-Site Checker is a backend monitoring platform written in Go. It manages website monitors through a REST API, schedules checks, processes jobs with workers, stores history in PostgreSQL, publishes check jobs through RabbitMQ, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
+Site Checker is a website monitoring platform written in Go. It comes with a browser panel and a REST API, schedules checks, processes jobs with workers, stores history in PostgreSQL, publishes check jobs through RabbitMQ, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
+
+![The panel: one site is down, the rest are up](docs/panel.png)
+
+## Panel
+
+Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
+
+- **Sites.** The most urgent thing comes first: which site is down, since when, and whether anyone got a message. Add many addresses at once, check, pause, and undo.
+- **One site.** The last 60 checks, 30 days of history, incidents, what an error usually means in plain words, settings, and a ready note for the client.
+- **Incidents.** Every outage with its reason, length, failures, and alerts.
+- **Report.** A client report for a week or a month with an editable summary. Save it as a PDF or copy it as a message.
+
+The panel makes no requests to other hosts, runs under a strict Content Security Policy, works on a phone, and is built for keyboards and screen readers. It talks to the same API as every other client. The API key is exchanged for an `HttpOnly`, `SameSite=Strict` session cookie and is not stored in the browser. Sessions are stateless and signed with a key derived from `API_KEY`, so they work across API replicas. Signing out removes the cookie from that browser; changing `API_KEY` ends every session.
+
+Serve the panel over HTTPS outside a local network. Behind a reverse proxy, forward `X-Forwarded-Proto` so that the session cookie becomes `Secure`, and keep the original `Host` header.
 
 ## Technology
 
@@ -23,7 +38,7 @@ Site Checker is a backend monitoring platform written in Go. It manages website 
 The same binary can run as separate roles:
 
 ```text
-APP_ROLE=api        REST API, OpenAPI, health, readiness, metrics
+APP_ROLE=api        browser panel, REST API, OpenAPI, health, readiness, metrics
 APP_ROLE=scheduler  claims due monitors and publishes check jobs
 APP_ROLE=worker     consumes jobs and stores check results
 APP_ROLE=alert-dispatcher  delivers persisted webhook alerts
@@ -59,6 +74,7 @@ flowchart LR
 
 - `main.go` is the thin binary entrypoint and build metadata target.
 - `internal/sitechecker/` contains the application runtime, domain model, storage, queue, HTTP API, observability, and tests.
+- `internal/sitechecker/panel/` contains the browser panel: plain JavaScript modules and CSS without a build step or dependencies. The fonts are Geologica and Onest under the SIL Open Font License.
 - `api/openapi.yaml` is the public API contract; the runtime embeds a synchronized copy under `internal/sitechecker/api/`.
 - `migrations/` is the public SQL migration directory; the runtime embeds a synchronized copy under `internal/sitechecker/migrations/`.
 
@@ -104,7 +120,12 @@ GET    /api/v1/monitors/{id}/checks
 POST   /api/v1/monitors/{id}/check
 GET    /api/v1/monitors/{id}/stats
 GET    /api/v1/incidents
+GET    /api/v1/monitors/{id}/incidents
+GET    /api/v1/overview
+GET    /api/v1/report
 ```
+
+`/overview` and `/report` answer questions about many monitors in one request. The panel uses them, and they suit any other dashboard as well.
 
 `POST /api/v1/monitors/{id}/check` persists an asynchronous manual job and returns `202 Accepted`. The scheduler and workers process it through the same PostgreSQL and RabbitMQ lifecycle as periodic checks; the API role does not require external HTTP egress.
 
@@ -395,7 +416,7 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `ALLOWED_PORTS` | `80,443` | Allowed outbound destination ports. |
 | `ALLOW_PRIVATE_NETWORKS` | `false` | Allows private, loopback IP, and link-local addresses when explicitly enabled; `localhost` hostnames remain blocked. Kubernetes also requires an explicit trusted-CIDR egress overlay. |
 | `ALLOW_PROXY_ENV` | `false` | Uses proxy settings from the environment only in the explicit `ALLOW_PRIVATE_NETWORKS=true` trust mode; proxy-side DNS resolution is outside the local SSRF boundary. |
-| `ALERT_WEBHOOK_URL` | empty | Optional webhook URL for persisted failure alerts. Requires PostgreSQL and is mandatory when `APP_ROLE=alert-dispatcher`. |
+| `ALERT_WEBHOOK_URL` | empty | Optional webhook URL for persisted failure alerts. The `api` role needs it only to show in the panel whether messages are connected. Requires PostgreSQL and is mandatory when `APP_ROLE=alert-dispatcher`. |
 | `ALERT_FAILURE_THRESHOLD` | `3` | Consecutive incident failures before creating an outbox event. |
 | `ALERT_COOLDOWN` | `10m` | Database-enforced minimum time between alert events for one incident. |
 | `ALERT_DISPATCH_INTERVAL` | `1s` | Poll interval when no immediately available outbox batch remains. |
@@ -412,6 +433,9 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `CHECK_JOBS_RETENTION` | `720h` | Retains completed/dead jobs for 30 days. Active jobs are never deleted. |
 | `ALERT_OUTBOX_RETENTION` | `720h` | Retains delivered/dead alert events for 30 days. Pending/processing events are never deleted. |
 | `RESOLVED_INCIDENT_RETENTION` | `8760h` | Retains resolved incidents for 365 days and deletes them only after all related outbox rows are gone. |
+| `PANEL_ENABLED` | `true` | Serves the browser panel from API-enabled roles. The API itself does not depend on it. |
+| `PANEL_CONTACT_NAME` | empty | Name shown next to offers of help in the panel. |
+| `PANEL_CONTACT_URL` | empty | `https://` or `mailto:` address of the person who maintains this installation. Without it, the panel shows no offers. |
 | `USER_AGENT` | `site-checker` | User-Agent used for checks. |
 | `ENABLE_PPROF` | `false` | Enables `/debug/pprof/` endpoints outside production. `true` is rejected when `APP_ENV=production`. |
 
