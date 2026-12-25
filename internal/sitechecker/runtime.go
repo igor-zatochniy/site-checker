@@ -78,6 +78,9 @@ func RunHTTPServer(
 	registrars := []func(*http.ServeMux){RegisterOpenAPI}
 	if enableAPI && api != nil {
 		registrars = append([]func(*http.ServeMux){api.Register}, registrars...)
+		if cfg.PanelEnabled {
+			registrars = append(registrars, RegisterPanel)
+		}
 	}
 
 	server := NewObservabilityServerWithDependencies(cfg.HealthAddr, cfg, metrics, dependencies, registrars...)

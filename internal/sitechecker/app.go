@@ -75,6 +75,7 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 	service := NewMonitorService(repo, checker, metrics, alertPolicy, logger)
 	service.updateTotalLinks(ctx)
 	api := NewAPIHandlerWithTimeout(service, cfg.APIKey, logger, cfg.DatabaseOperationTimeout)
+	api.SetPanelSettings(NewPanelSettings(cfg, version))
 	var retentionRepo RetentionRepository
 	if cfg.RetentionEnabled {
 		var ok bool

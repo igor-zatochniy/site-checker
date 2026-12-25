@@ -8,9 +8,14 @@ servers:
 security:
   - ApiKeyAuth: []
   - BearerAuth: []
+  - SessionCookie: []
 tags:
   - name: Monitors
   - name: Incidents
+  - name: Overview
+    description: Many monitors at once, for dashboards and reports.
+  - name: Session
+    description: Browser sessions for the panel. API clients should send the API key instead.
 paths:
   /api/v1/monitors:
     get:
@@ -193,8 +198,174 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IncidentListResponse"
+  /api/v1/monitors/{id}/incidents:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Incidents]
+      summary: List incidents of one monitor
+      operationId: listMonitorIncidents
+      parameters:
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: Incident list, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IncidentListResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/overview:
+    get:
+      tags: [Overview]
+      summary: List monitors with recent checks, statistics, and open incidents
+      operationId: getOverview
+      parameters:
+        - $ref: "#/components/parameters/Offset"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: Monitor overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverviewResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/report:
+    get:
+      tags: [Overview]
+      summary: Summarize checks and incidents for a period
+      operationId: getReport
+      parameters:
+        - name: from
+          in: query
+          description: Start of the period. Defaults to 7 days before `to`. A period covers at most 92 days.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: End of the period, not included. Defaults to now.
+          schema:
+            type: string
+            format: date-time
+        - name: buckets
+          in: query
+          description: Number of equal parts that the period is divided into.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 120
+            default: 56
+        - name: monitor_id
+          in: query
+          description: Limits the report to these monitors. Without it, the report covers the first 500 monitors.
+          schema:
+            type: array
+            maxItems: 500
+            items:
+              type: string
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/settings:
+    get:
+      tags: [Overview]
+      summary: Get the non-secret settings that the panel displays
+      operationId: getSettings
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
+  /api/v1/session:
+    get:
+      tags: [Session]
+      summary: Get the state of the current session
+      operationId: getSession
+      security: []
+      responses:
+        "200":
+          description: Session state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionState"
+    post:
+      tags: [Session]
+      summary: Exchange the API key for a session cookie
+      description: >-
+        The cookie is HttpOnly and SameSite=Strict. Over HTTPS it is also Secure and named
+        `__Host-site_checker_session`. Requests from other websites are rejected.
+      operationId: createSession
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [api_key]
+              properties:
+                api_key:
+                  type: string
+                remember:
+                  type: boolean
+                  default: false
+                  description: Keep the session for 30 days. Otherwise it lasts until the browser closes, 12 hours at most.
+      responses:
+        "200":
+          description: Session created
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionState"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
+    delete:
+      tags: [Session]
+      summary: Remove the session cookie
+      operationId: deleteSession
+      security: []
+      responses:
+        "204":
+          description: Cookie removed
+        "403":
+          $ref: "#/components/responses/CrossOrigin"
 components:
   securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-site_checker_session
     ApiKeyAuth:
       type: apiKey
       in: header
@@ -238,6 +409,12 @@ components:
             error:
               code: unauthorized
               message: valid API key is required
+    CrossOrigin:
+      description: The request came from another website
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     BadRequest:
       description: Invalid request
       content:
@@ -500,6 +677,132 @@ components:
           type: integer
         limit:
           type: integer
+    CheckPoint:
+      type: object
+      required: [checked_at, success, status_code, latency_ms]
+      properties:
+        checked_at:
+          type: string
+          format: date-time
+        success:
+          type: boolean
+        status_code:
+          type: integer
+        latency_ms:
+          type: integer
+    PeriodStats:
+      type: object
+      required: [checks_total, failed_checks, uptime_percent, average_latency_ms]
+      properties:
+        checks_total:
+          type: integer
+        failed_checks:
+          type: integer
+        uptime_percent:
+          type: number
+          format: double
+        average_latency_ms:
+          type: number
+          format: double
+          description: Average over successful checks only.
+    MonitorOverview:
+      type: object
+      required: [monitor, stats, recent_checks]
+      properties:
+        monitor:
+          $ref: "#/components/schemas/Monitor"
+        stats:
+          $ref: "#/components/schemas/PeriodStats"
+        recent_checks:
+          type: array
+          description: Up to 30 latest checks, oldest first.
+          items:
+            $ref: "#/components/schemas/CheckPoint"
+        open_incident:
+          $ref: "#/components/schemas/Incident"
+    OverviewResponse:
+      type: object
+      required: [items, total, offset, limit, generated_at, window_days]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitorOverview"
+        total:
+          type: integer
+        offset:
+          type: integer
+        limit:
+          type: integer
+        generated_at:
+          type: string
+          format: date-time
+        window_days:
+          type: integer
+          description: Number of days that `stats` covers.
+    MonitorReport:
+      type: object
+      required: [monitor, stats, buckets, incidents]
+      properties:
+        monitor:
+          $ref: "#/components/schemas/Monitor"
+        stats:
+          $ref: "#/components/schemas/PeriodStats"
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/PeriodStats"
+        incidents:
+          type: array
+          description: Incidents that overlap the period, newest first.
+          items:
+            $ref: "#/components/schemas/Incident"
+    ReportResponse:
+      type: object
+      required: [from, to, items]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitorReport"
+    PanelSettings:
+      type: object
+      required: [version, alerts]
+      properties:
+        version:
+          type: string
+        alerts:
+          type: object
+          required: [enabled, failure_threshold, cooldown_seconds]
+          properties:
+            enabled:
+              type: boolean
+            failure_threshold:
+              type: integer
+            cooldown_seconds:
+              type: integer
+        contact:
+          type: object
+          required: [name, url]
+          properties:
+            name:
+              type: string
+            url:
+              type: string
+    SessionState:
+      type: object
+      required: [authenticated, auth_required]
+      properties:
+        authenticated:
+          type: boolean
+        auth_required:
+          type: boolean
     ErrorResponse:
       type: object
       required: [error]

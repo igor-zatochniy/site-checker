@@ -113,6 +113,9 @@ type Config struct {
 	ResolvedIncidentRetention time.Duration
 	UserAgent                 string
 	EnablePprof               bool
+	PanelEnabled              bool
+	PanelContactName          string
+	PanelContactURL           string
 }
 
 func LoadConfig() (Config, error) {
@@ -199,6 +202,12 @@ func LoadConfig() (Config, error) {
 	cfg.ResolvedIncidentRetention = envDuration("RESOLVED_INCIDENT_RETENTION", defaultResolvedIncidentRetention, time.Hour, 10*365*24*time.Hour, &errs)
 	cfg.UserAgent = envString("USER_AGENT", defaultUserAgent)
 	cfg.EnablePprof = envBool("ENABLE_PPROF", false, &errs)
+	cfg.PanelEnabled = envBool("PANEL_ENABLED", true, &errs)
+	cfg.PanelContactName = envString("PANEL_CONTACT_NAME", "")
+	cfg.PanelContactURL = envString("PANEL_CONTACT_URL", "")
+	if err := validateContactURL(cfg.PanelContactURL); err != nil {
+		errs = append(errs, fmt.Errorf("PANEL_CONTACT_URL: %w", err))
+	}
 
 	statusPolicy, err := ParseStatusPolicy(envString("EXPECTED_STATUS", defaultExpectedStatus))
 	if err != nil {
@@ -304,6 +313,32 @@ func LoadConfig() (Config, error) {
 		return Config{}, errors.Join(errs...)
 	}
 	return cfg, nil
+}
+
+// validateContactURL limits the panel's contact link to schemes that open a
+// page, a mail draft, or a chat. Anything else could run in the operator's
+// browser or fail silently.
+func validateContactURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("must be a valid URL")
+	}
+	switch parsed.Scheme {
+	case "https":
+		if parsed.Host == "" {
+			return errors.New("must include a host")
+		}
+	case "mailto":
+		if parsed.Opaque == "" {
+			return errors.New("must include an email address")
+		}
+	default:
+		return errors.New("must start with https:// or mailto:")
+	}
+	return nil
 }
 
 func minimumCheckLeaseTimeout(databaseOperationTimeout, rabbitMQPublishTimeout time.Duration) time.Duration {

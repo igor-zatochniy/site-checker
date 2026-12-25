@@ -1,0 +1,172 @@
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
+
+const LOCALE = 'en-GB';
+const clockFormat = new Intl.DateTimeFormat(LOCALE, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const dayFormat = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long' });
+const fullDayFormat = new Intl.DateTimeFormat(LOCALE, { day: 'numeric', month: 'long', year: 'numeric' });
+const weekdayFormat = new Intl.DateTimeFormat(LOCALE, { weekday: 'long' });
+const numberFormat = new Intl.NumberFormat('en-US');
+
+// The API writes an unset time as year 1.
+export function time(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) || date.getUTCFullYear() < 1970 ? null : date;
+}
+
+export const number = (value) => numberFormat.format(Math.round(value));
+export const milliseconds = (value) => `${number(value)} ms`;
+export const plural = (count, one, many = `${one}s`) => `${number(count)} ${count === 1 ? one : many}`;
+export const sentence = (text) => text[0].toUpperCase() + text.slice(1);
+export const clock = (date) => clockFormat.format(date);
+export const day = (date) => dayFormat.format(date);
+export const fullDay = (date) => fullDayFormat.format(date);
+// "19 to 25 December 2026"
+export function period(from, to) {
+  if (startOfDay(from).getTime() === startOfDay(to).getTime()) return fullDay(to);
+  if (from.getFullYear() !== to.getFullYear()) return `${fullDay(from)} to ${fullDay(to)}`;
+  return `${from.getMonth() === to.getMonth() ? from.getDate() : day(from)} to ${fullDay(to)}`;
+}
+export const weekday = (date) => weekdayFormat.format(date);
+
+const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+export const word = (count) => WORDS[count] ?? number(count);
+
+export function startOfDay(date) {
+  const copy = new Date(date);
+  copy.setHours(0, 0, 0, 0);
+  return copy;
+}
+
+export function moment(date, now = new Date()) {
+  const days = Math.round((startOfDay(now) - startOfDay(date)) / DAY);
+  if (days === 0) return `Today, ${clock(date)}`;
+  if (days === 1) return `Yesterday, ${clock(date)}`;
+  const withYear = date.getFullYear() !== now.getFullYear();
+  return `${withYear ? fullDay(date) : day(date)}, ${clock(date)}`;
+}
+
+export function since(date, now = new Date()) {
+  return startOfDay(date).getTime() === startOfDay(now).getTime() ? clock(date) : moment(date, now).replace(/^Y/, 'y');
+}
+
+// For the middle of a sentence: "today at 09:41", "on 15 December at 03:12".
+export function when(date, now = new Date()) {
+  const [dayText, clockText] = moment(date, now).split(', ');
+  return /^(Today|Yesterday)$/.test(dayText) ? `${dayText.toLowerCase()} at ${clockText}` : `on ${dayText} at ${clockText}`;
+}
+
+export function duration(span) {
+  if (span < MINUTE) return 'less than a minute';
+  const minutes = Math.round(span / MINUTE);
+  if (minutes < 60) return plural(minutes, 'minute');
+  if (span < 2 * DAY) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `${hours} h ${rest} min` : plural(hours, 'hour');
+  }
+  return plural(Math.round(span / DAY), 'day');
+}
+
+export function ago(date, now = new Date()) {
+  const seconds = Math.max(0, Math.round((now - date) / 1000));
+  if (seconds < 5) return 'just now';
+  if (seconds < 60) return `${seconds} seconds ago`;
+  return `${duration(now - date)} ago`;
+}
+
+// Rounds down, so that 100% always means that not one check failed.
+export function percent(stats) {
+  if (!stats || !stats.checks_total) return 'No data';
+  if (!stats.failed_checks) return '100%';
+  return `${(Math.floor(Math.min(stats.uptime_percent, 99.99) * 100) / 100).toFixed(2)}%`;
+}
+
+export function every(seconds) {
+  if (seconds % 86400 === 0) return seconds === 86400 ? '1 day' : `${seconds / 86400} days`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} h`;
+  if (seconds % 60 === 0) return `${seconds / 60} min`;
+  return `${seconds} s`;
+}
+
+export function siteName(url) {
+  return url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
+}
+
+const REASONS = [
+  { kind: 'timeout', pattern: /deadline exceeded|timeout|timed out/i, short: (_, wait) => (wait ? `No answer in ${wait} s` : 'No answer') },
+  { kind: 'domain', pattern: /no such host|server misbehaving|lookup /i, short: () => 'Domain not found' },
+  { kind: 'certificate', pattern: /x509|certificate|tls:/i, short: () => 'Certificate problem' },
+  { kind: 'refused', pattern: /connection refused/i, short: () => 'Connection refused' },
+  { kind: 'dropped', pattern: /connection reset|\bEOF\b|broken pipe/i, short: () => 'Connection dropped' },
+  { kind: 'redirect', pattern: /stopped after \d+ redirects/i, short: () => 'Too many redirects' },
+  { kind: 'blocked', pattern: /not allowed|blocked/i, short: () => 'Address not allowed' },
+];
+
+// Turns a technical error into a cause that a client manager understands.
+export function reason(error, statusCode, waitSeconds) {
+  const status = Number(/unexpected status(?: code)? (\d{3})/i.exec(error || '')?.[1] || (error ? 0 : statusCode)) || 0;
+  if (status) return { kind: statusKind(status), short: `Status ${status}`, name: STATUS_NAMES[statusKind(status)] };
+  const known = REASONS.find(({ pattern }) => pattern.test(error || ''));
+  if (known) return { kind: known.kind, short: known.short(error, waitSeconds) };
+  return { kind: 'unknown', short: 'Request failed' };
+}
+
+const STATUS_NAMES = {
+  denied: 'Access refused', missing: 'Page not found', busy: 'Server is busy', broken: 'Site error', unexpected: 'Unexpected status',
+};
+
+function statusKind(status) {
+  if (status === 401 || status === 403 || status === 429) return 'denied';
+  if (status === 404 || status === 410) return 'missing';
+  if (status === 502 || status === 503 || status === 504) return 'busy';
+  if (status >= 500) return 'broken';
+  return 'unexpected';
+}
+
+const MEANINGS = {
+  timeout: 'The server is overloaded, or it hangs on a slow page. Start with the hosting panel.',
+  domain: 'The domain has expired, or its DNS records changed. Start with the domain registrar.',
+  certificate: 'The HTTPS certificate has expired or belongs to another domain. Browsers show visitors a warning.',
+  refused: 'The server is on, but the web server on it is not running. Ask the host to restart it.',
+  dropped: 'The server closes the connection halfway. The host can see why in its log.',
+  redirect: 'The page redirects in a circle. Look at recent redirect or HTTPS settings.',
+  blocked: 'The page redirects to an address that Site Checker must not open, such as a private network.',
+  denied: 'The site turned the check away. A firewall or bot protection usually does this, so visitors may still get in.',
+  missing: 'The page was removed or moved. Restore it or add a redirect.',
+  busy: 'The server is overloaded or in maintenance mode. Start with the hosting panel.',
+  broken: 'The site itself has an error. Undo the latest update or look at the error log.',
+  unexpected: 'The site answers, but with another status than you expect. Check the page or change the healthy status in Settings.',
+  unknown: 'The request failed before the site could answer. The technical text below says more.',
+};
+export const meaning = (kind) => MEANINGS[kind] || MEANINGS.unknown;
+
+export function parseAddresses(text, existingUrls) {
+  const known = new Set(existingUrls.map(addressKey));
+  const urls = [];
+  const problems = [];
+  for (const raw of text.split(/[\s,;]+/).filter(Boolean)) {
+    const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
+    const parsed = URL.canParse(candidate) ? new URL(candidate) : null;
+    const isSite = parsed && /^https?:$/.test(parsed.protocol) && /[^.]\.[^.]/.test(parsed.hostname) && !parsed.username;
+    if (!isSite) {
+      problems.push({ raw, text: `“${raw}” is not a site address. Write it like example.com.` });
+      continue;
+    }
+    const key = addressKey(candidate);
+    if (known.has(key)) {
+      if (!urls.some((url) => addressKey(url) === key)) problems.push({ raw, text: `${siteName(candidate)} is already on your list.` });
+      continue;
+    }
+    known.add(key);
+    urls.push(candidate);
+  }
+  return { urls, problems };
+}
+
+function addressKey(url) {
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  return parsed ? `${parsed.protocol}//${parsed.host}${parsed.pathname.replace(/\/$/, '')}${parsed.search}` : url;
+}
