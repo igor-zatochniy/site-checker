@@ -48,6 +48,13 @@ func TestReleaseImageWaitsForIntegrationAndReusesScannedImage(t *testing.T) {
 		!strings.Contains(dockerJob, "site-checker-sbom-${RELEASE_TAG}.spdx.json") {
 		t.Fatal("release job does not preserve immutable manifests, SBOM, and checksums in a GitHub release")
 	}
+	windowsStart := strings.Index(workflow, "\n  windows:\n")
+	if windowsStart < 0 || windowsStart > dockerStart || !strings.Contains(workflow[integrationStart:], "needs: [test, windows]") {
+		t.Fatal("release does not wait until the Windows app was started on Windows")
+	}
+	if strings.Contains(dockerJob, "go build") || !strings.Contains(dockerJob, "site-checker-${RELEASE_TAG}-windows.exe") {
+		t.Fatal("release does not publish the Windows app that was tested")
+	}
 	if !strings.Contains(workflow, "run: go mod verify") || !strings.Contains(workflow, "run: go mod tidy -diff") {
 		t.Fatal("CI does not verify module integrity and tidiness")
 	}
@@ -91,6 +98,19 @@ func TestKubernetesSourceImagesUseOneReleaseTag(t *testing.T) {
 	alertsKustomization := readTestFile(t, filepath.Join(repositoryRoot, "deploy", "kubernetes", "alerts", "kustomization.yaml"))
 	if !regexp.MustCompile(`(?m)^\s*newTag:\s*` + regexp.QuoteMeta(releaseTag) + `\s*$`).MatchString(alertsKustomization) {
 		t.Fatalf("alerts kustomization is not aligned with Kubernetes release tag %s", releaseTag)
+	}
+}
+
+// People choose a file on the release page, so its notes must say which one.
+func TestReleaseHasNotesForPeople(t *testing.T) {
+	root := filepath.Join("..", "..")
+	tag := regexp.MustCompile(`(?m)^\s*newTag:\s*(v[0-9.]+)\s*$`).FindStringSubmatch(readTestFile(t, filepath.Join(root, "deploy", "kubernetes", "kustomization.yaml")))
+	if len(tag) != 2 {
+		t.Fatal("cannot find the release tag")
+	}
+	notes := readTestFile(t, filepath.Join(root, "docs", "releases", tag[1]+".md"))
+	if !strings.HasPrefix(notes, "# Site Checker "+tag[1]+" ") || !strings.Contains(notes, "site-checker-"+tag[1]+"-windows.exe") {
+		t.Fatalf("release notes need a title with %s and the name of the Windows file", tag[1])
 	}
 }
 
