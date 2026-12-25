@@ -1091,6 +1091,16 @@ func (r *PostgresMonitorRepository) ClaimAlerts(ctx context.Context, limit int, 
 					(status = 'pending' AND available_at <= $2::timestamptz)
 					OR (status = 'processing' AND locked_until <= $2::timestamptz)
 				)
+				-- Messages about one incident arrive in order: "back up" must not
+				-- overtake a "down" that is still waiting for a retry.
+				AND NOT EXISTS (
+					SELECT 1
+					FROM alert_outbox AS earlier
+					WHERE earlier.incident_id = alert_outbox.incident_id
+						AND earlier.channel = alert_outbox.channel
+						AND earlier.status IN ('pending', 'processing')
+						AND (earlier.created_at, earlier.id) < (alert_outbox.created_at, alert_outbox.id)
+				)
 			ORDER BY available_at, created_at, id
 			FOR UPDATE SKIP LOCKED
 			LIMIT $1
@@ -1104,7 +1114,7 @@ func (r *PostgresMonitorRepository) ClaimAlerts(ctx context.Context, limit int, 
 		FROM candidates
 		WHERE outbox.id = candidates.id
 		RETURNING outbox.id, outbox.idempotency_key, outbox.incident_id,
-			outbox.monitor_id, outbox.payload, outbox.attempt_count, outbox.lease_token
+			outbox.monitor_id, outbox.channel, outbox.payload, outbox.attempt_count, outbox.lease_token
 	`, limit, now, leaseToken, lockedUntil, maxAttempts)
 	if err != nil {
 		return nil, err
@@ -1120,6 +1130,7 @@ func (r *PostgresMonitorRepository) ClaimAlerts(ctx context.Context, limit int, 
 			&event.IdempotencyKey,
 			&event.IncidentID,
 			&event.MonitorID,
+			&event.Channel,
 			&payloadJSON,
 			&event.AttemptCount,
 			&event.LeaseToken,
@@ -1463,15 +1474,7 @@ func scanIncident(row pgxScanner) (Incident, error) {
 
 func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, monitor Monitor, alertPolicy AlertPolicy, now time.Time) error {
 	if record.Success {
-		_, err := tx.Exec(ctx, `
-		UPDATE incidents
-		SET status = $2,
-			resolved_at = $3::timestamptz,
-			updated_at = $3::timestamptz
-			WHERE monitor_id = $1
-				AND status = $4
-		`, record.MonitorID, incidentStatusResolved, now, incidentStatusOpen)
-		return err
+		return resolveIncidentAndAlert(ctx, tx, record, monitor, alertPolicy, now)
 	}
 
 	lastError := record.Error
@@ -1482,6 +1485,8 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 	var (
 		incidentID   string
 		failureCount int
+		alertCount   int
+		startedAt    time.Time
 		lastAlerted  sql.NullTime
 	)
 	err := tx.QueryRow(ctx, `
@@ -1496,10 +1501,12 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 			last_failure_at = EXCLUDED.last_failure_at,
 			last_error = EXCLUDED.last_error,
 			updated_at = EXCLUDED.updated_at
-		RETURNING id, failure_count, last_alerted_at
+		RETURNING id, failure_count, alert_count, first_failure_at, last_alerted_at
 	`, newID("inc"), record.MonitorID, incidentStatusOpen, now, lastError, now).Scan(
 		&incidentID,
 		&failureCount,
+		&alertCount,
+		&startedAt,
 		&lastAlerted,
 	)
 	if err != nil {
@@ -1512,7 +1519,7 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 		return nil
 	}
 
-	payload := AlertPayload{
+	created, err := enqueueAlert(ctx, tx, alertPolicy, AlertPayload{
 		EventType:           alertEventIncidentFailure,
 		IncidentID:          incidentID,
 		MonitorID:           record.MonitorID,
@@ -1520,26 +1527,12 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 		StatusCode:          record.StatusCode,
 		Error:               lastError,
 		ConsecutiveFailures: failureCount,
+		AlertNumber:         alertCount + 1,
 		CheckedAt:           record.CheckedAt.UTC(),
-	}
-	payloadJSON, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("marshal alert outbox payload: %w", err)
-	}
-	idempotencyKey := incidentID + ":failure:" + strconv.Itoa(failureCount)
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO alert_outbox (
-			id, idempotency_key, incident_id, monitor_id, event_type, payload,
-			status, available_at, created_at, updated_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'pending', $7::timestamptz, $7::timestamptz, $7::timestamptz)
-		ON CONFLICT (idempotency_key) DO NOTHING
-	`, newID("alert"), idempotencyKey, incidentID, record.MonitorID, alertEventIncidentFailure, payloadJSON, now)
-	if err != nil {
+		StartedAt:           startedAt.UTC(),
+	}, incidentID+":failure:"+strconv.Itoa(failureCount), now)
+	if err != nil || !created {
 		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return nil
 	}
 
 	_, err = tx.Exec(ctx, `
@@ -1550,6 +1543,76 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 		WHERE id = $1
 	`, incidentID, now)
 	return err
+}
+
+// resolveIncidentAndAlert closes the open incident. People who heard that the
+// site went down also hear that it is back; a short glitch stays silent.
+func resolveIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, monitor Monitor, alertPolicy AlertPolicy, now time.Time) error {
+	var (
+		incidentID   string
+		failureCount int
+		alertCount   int
+		startedAt    time.Time
+	)
+	err := tx.QueryRow(ctx, `
+		UPDATE incidents
+		SET status = $2,
+			resolved_at = $3::timestamptz,
+			updated_at = $3::timestamptz
+		WHERE monitor_id = $1
+			AND status = $4
+		RETURNING id, failure_count, alert_count, first_failure_at
+	`, record.MonitorID, incidentStatusResolved, now, incidentStatusOpen).Scan(&incidentID, &failureCount, &alertCount, &startedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !alertPolicy.Enabled || alertCount == 0 {
+		return nil
+	}
+	_, err = enqueueAlert(ctx, tx, alertPolicy, AlertPayload{
+		EventType:           alertEventIncidentRecovery,
+		IncidentID:          incidentID,
+		MonitorID:           record.MonitorID,
+		URL:                 monitor.URL,
+		StatusCode:          record.StatusCode,
+		ConsecutiveFailures: failureCount,
+		CheckedAt:           record.CheckedAt.UTC(),
+		StartedAt:           startedAt.UTC(),
+		ResolvedAt:          now.UTC(),
+	}, incidentID+":recovery", now)
+	return err
+}
+
+// enqueueAlert stores one event for each channel in the caller's transaction.
+// It reports whether at least one event is new.
+func enqueueAlert(ctx context.Context, tx pgx.Tx, alertPolicy AlertPolicy, payload AlertPayload, idempotencyKey string, now time.Time) (bool, error) {
+	payloadJSON, err := json.Marshal(payload)
+	if err != nil {
+		return false, fmt.Errorf("marshal alert outbox payload: %w", err)
+	}
+	created := false
+	for _, channel := range alertPolicy.channels() {
+		key := idempotencyKey
+		if channel != alertChannelWebhook {
+			key += ":" + channel
+		}
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO alert_outbox (
+				id, idempotency_key, incident_id, monitor_id, event_type, channel, payload,
+				status, available_at, created_at, updated_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, 'pending', $8::timestamptz, $8::timestamptz, $8::timestamptz)
+			ON CONFLICT (idempotency_key) DO NOTHING
+		`, newID("alert"), key, payload.IncidentID, payload.MonitorID, payload.EventType, channel, payloadJSON, now)
+		if err != nil {
+			return false, err
+		}
+		created = created || tag.RowsAffected() > 0
+	}
+	return created, nil
 }
 
 func isUniqueViolation(err error) bool {

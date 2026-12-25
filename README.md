@@ -2,7 +2,52 @@
 
 [![CI](https://github.com/igor-zatochniy/site-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/igor-zatochniy/site-checker/actions/workflows/ci.yml)
 
-Site Checker is a backend monitoring platform written in Go. It manages website monitors through a REST API, schedules checks, processes jobs with workers, stores history in PostgreSQL, publishes check jobs through RabbitMQ, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
+Site Checker is a website monitoring platform written in Go. It comes with a browser panel and a REST API, schedules checks, processes jobs with workers, stores history in PostgreSQL, publishes check jobs through RabbitMQ, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
+
+![The panel: one site is down, the rest are up](docs/panel.png)
+
+## Panel
+
+Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
+
+- **Sites.** The most urgent thing comes first: which site is down, since when, and whether anyone got a message. Add many addresses at once, check, pause, and undo.
+- **One site.** The last 60 checks, 30 days of history, incidents, what an error usually means in plain words, settings, and a ready note for the client.
+- **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
+- **Report.** A client report for a week or a month with an editable summary. Save it as a PDF or copy it as a message.
+
+The panel makes no requests to other hosts, runs under a strict Content Security Policy, works on a phone, and is built for keyboards and screen readers. It talks to the same API as every other client. The API key is exchanged for an `HttpOnly`, `SameSite=Strict` session cookie and is not stored in the browser. Sessions are stateless and signed with a key derived from `API_KEY`, so they work across API replicas. Signing out removes the cookie from that browser; changing `API_KEY` ends every session.
+
+Serve the panel over HTTPS outside a local network. Behind a reverse proxy, forward `X-Forwarded-Proto` so that the session cookie becomes `Secure`, and keep the original `Host` header.
+
+## Messages
+
+Site Checker writes to a Telegram chat when a site goes down and when it is back:
+
+> 🔴 **kvitka-shop.example is down**
+> No answer since 03:12, 3 checks in a row.
+> See what happened
+
+> 🟢 **kvitka-shop.example is back up**
+> It was down for 44 minutes, since 03:12.
+> Show the history
+
+Open **Incidents → Connect messages** in the panel. It explains how to create a bot, finds the chat ID, and shows the lines for `.env`:
+
+```text
+TELEGRAM_BOT_TOKEN=123456789:AAE...
+TELEGRAM_CHAT_ID=-1001234567890
+COMPOSE_PROFILES=alerts
+```
+
+Restart with `docker compose up --build -d`, then press **Send a test message**.
+
+- A message goes out after `ALERT_FAILURE_THRESHOLD` failures in a row and repeats at most once per `ALERT_COOLDOWN` while the site is down.
+- The recovery message goes out only if there was a message about the outage, so a short glitch stays silent. Pausing a site also closes its incident silently.
+- Messages about one outage arrive in order. If Telegram does not answer, they wait and retry.
+- If a message cannot be delivered, for example because the bot is blocked, the panel says so and explains what to do.
+- Telegram shows the times in the reader's own time zone. Set `PANEL_URL` to add a link to the panel.
+
+`ALERT_WEBHOOK_URL` works instead of Telegram or together with it. It receives JSON with `event_type` `incident.failure` or `incident.recovery`, and with `test` for a test message.
 
 ## Technology
 
@@ -15,7 +60,7 @@ Site Checker is a backend monitoring platform written in Go. It manages website 
 - Prometheus-compatible metrics on `/metrics`, health probes on `/healthz` and dependency-aware `/readyz`, optional pprof.
 - Docker multi-stage build with Alpine runtime.
 - GitHub Actions for tests, race detector, `go vet`, Staticcheck, govulncheck, Trivy scans, SBOM generation, integration tests, and container build.
-- Persisted webhook alerting with transactional decisions, cross-replica cooldown, lease recovery, retry, and idempotency keys.
+- Persisted alerting to Telegram and a webhook with transactional decisions, cross-replica cooldown, lease recovery, retry, and idempotency keys.
 - Kubernetes manifests for API, Scheduler, Worker, Alert Dispatcher, PostgreSQL, RabbitMQ, NetworkPolicy, and optional KEDA queue-based worker scaling.
 
 ## Architecture
@@ -23,10 +68,10 @@ Site Checker is a backend monitoring platform written in Go. It manages website 
 The same binary can run as separate roles:
 
 ```text
-APP_ROLE=api        REST API, OpenAPI, health, readiness, metrics
+APP_ROLE=api        browser panel, REST API, OpenAPI, health, readiness, metrics
 APP_ROLE=scheduler  claims due monitors and publishes check jobs
 APP_ROLE=worker     consumes jobs and stores check results
-APP_ROLE=alert-dispatcher  delivers persisted webhook alerts
+APP_ROLE=alert-dispatcher  delivers persisted alerts to Telegram and a webhook
 APP_ROLE=all        local all-in-one mode
 ```
 
@@ -49,6 +94,7 @@ flowchart LR
   Worker --> PG
   Worker --> Sites["External websites"]
   PG --> AlertDispatcher["Alert Dispatcher role x1"]
+  AlertDispatcher --> Telegram["Telegram chat"]
   AlertDispatcher --> Webhook["Alert webhook"]
   API --> Metrics["/metrics /healthz /readyz"]
   Scheduler --> Metrics
@@ -59,6 +105,7 @@ flowchart LR
 
 - `main.go` is the thin binary entrypoint and build metadata target.
 - `internal/sitechecker/` contains the application runtime, domain model, storage, queue, HTTP API, observability, and tests.
+- `internal/sitechecker/panel/` contains the browser panel: plain JavaScript modules and CSS without a build step or dependencies. The fonts are Geologica and Onest under the SIL Open Font License.
 - `api/openapi.yaml` is the public API contract; the runtime embeds a synchronized copy under `internal/sitechecker/api/`.
 - `migrations/` is the public SQL migration directory; the runtime embeds a synchronized copy under `internal/sitechecker/migrations/`.
 
@@ -104,7 +151,12 @@ GET    /api/v1/monitors/{id}/checks
 POST   /api/v1/monitors/{id}/check
 GET    /api/v1/monitors/{id}/stats
 GET    /api/v1/incidents
+GET    /api/v1/monitors/{id}/incidents
+GET    /api/v1/overview
+GET    /api/v1/report
 ```
+
+`/overview` and `/report` answer questions about many monitors in one request. The panel uses them, and they suit any other dashboard as well.
 
 `POST /api/v1/monitors/{id}/check` persists an asynchronous manual job and returns `202 Accepted`. The scheduler and workers process it through the same PostgreSQL and RabbitMQ lifecycle as periodic checks; the API role does not require external HTTP egress.
 
@@ -163,10 +215,10 @@ Set the raw service passwords in `POSTGRES_PASSWORD` / `RABBITMQ_PASSWORD`, and 
 
 In Compose, `SEED_URLS_FILE` is a host path. When it is non-empty, Compose mounts that file read-only as `/config/seed-urls.txt` inside the scheduler. An empty value disables file seeding.
 
-Enable the optional alert dispatcher after setting a webhook URL:
+Alerts are sent by a separate service from the `alerts` profile. Set a channel in `.env` as described in [Messages](#messages), and add `COMPOSE_PROFILES=alerts` or start with the profile:
 
 ```bash
-ALERT_WEBHOOK_URL='https://alerts.example.com/site-checker' docker compose --profile alerts up --build
+docker compose --profile alerts up --build
 ```
 
 RabbitMQ Management UI is exposed on:
@@ -280,7 +332,7 @@ The checked-in Kustomize base uses a fixed version tag and never uses `latest`. 
 kubectl apply -f site-checker-kubernetes-vX.Y.Z.yaml
 ```
 
-When alerts are enabled, apply the matching digest-pinned `site-checker-alerts-vX.Y.Z.yaml` GitHub Release asset after configuring the webhook Secret.
+When alerts are enabled, apply the matching digest-pinned `site-checker-alerts-vX.Y.Z.yaml` GitHub Release asset after configuring Telegram or the webhook in the Secret.
 
 Use a completed `v0.1.5` or newer release for new production deployments. The `v0.1.4` image does not include RabbitMQ startup-error credential protection or the empty-list API response fixes. The older `v0.1.3` bundle also predates the current Go security updates and startup probes. Follow the [startup budget and upgrade instructions](deploy/kubernetes/README.md#startup-and-migration-budget), including the scheduler stop requirement when first applying publication fencing.
 
@@ -338,7 +390,7 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 - PostgreSQL `check_jobs` is the authoritative job lifecycle: `scheduled → queued → processing → completed`, with explicit `failed` retry and terminal `dead` states. Periodic and manual jobs share this pipeline. RabbitMQ transports job IDs, while database attempts and unique processing lease tokens fence stale workers from completing a newer attempt. Processing lease expiry also revokes result, retry, and terminal-write authority before recovery runs; PostgreSQL checks its own clock after acquiring row locks. Lease recovery atomically marks a final exhausted attempt `dead`, so the scheduler cannot publish an attempt above `MAX_JOB_ATTEMPTS`.
 - SSRF protection is implemented in application code and reinforced by Kubernetes NetworkPolicy. Application-level checks give portable behavior; network policy adds defense in depth in clusters.
 - Checks do not reuse connections, so DNS, TCP, and TLS failures are not hidden by an earlier keep-alive connection. Latency therefore always includes connection setup.
-- A check result, incident transition, cooldown decision, and alert outbox insert share one PostgreSQL transaction. Disabling a monitor resolves its open incident, because no further checks would close it. Webhook delivery is intentionally at-least-once; a stable `Idempotency-Key` lets receivers deduplicate the rare retry after an ambiguous network outcome.
+- A check result, incident transition, cooldown decision, and alert outbox insert share one PostgreSQL transaction. Disabling a monitor resolves its open incident, because no further checks would close it. Each channel has its own outbox event, so a retry in one never repeats a message in the other. Delivery is intentionally at-least-once; for webhooks, a stable `Idempotency-Key` lets receivers deduplicate the rare retry after an ambiguous network outcome. In Telegram, such a retry shows up as a second copy.
 - Built-in demo URLs are opt-in. Normal deployments start with an empty monitor set to avoid sending unintended traffic to third-party websites.
 - RabbitMQ publication and consumption recover from runtime connection loss with bounded exponential backoff. Confirmed `queued` jobs are not replayed by elapsed time; they are returned to the persisted publish path only after the application proves that the main queue topology was lost. When PostgreSQL is unavailable, workers put a job back by publishing a fresh copy and acknowledging the original, so a long database outage cannot exhaust the redelivery limit of a quorum queue. Delivery remains at-least-once because a connection can fail after the broker accepted a publish or acknowledgement; persisted job states, monotonic attempts, unique result job IDs, and fenced processing leases make those retry windows safe.
 - PostgreSQL retention removes expired history in indexed batches owned by the scheduler. The feature is opt-in in application configuration and explicitly enabled in the supplied scheduler deployments.
@@ -395,16 +447,19 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `ALLOWED_PORTS` | `80,443` | Allowed outbound destination ports. |
 | `ALLOW_PRIVATE_NETWORKS` | `false` | Allows private, loopback IP, and link-local addresses when explicitly enabled; `localhost` hostnames remain blocked. Kubernetes also requires an explicit trusted-CIDR egress overlay. |
 | `ALLOW_PROXY_ENV` | `false` | Uses proxy settings from the environment only in the explicit `ALLOW_PRIVATE_NETWORKS=true` trust mode; proxy-side DNS resolution is outside the local SSRF boundary. |
-| `ALERT_WEBHOOK_URL` | empty | Optional webhook URL for persisted failure alerts. Requires PostgreSQL and is mandatory when `APP_ROLE=alert-dispatcher`. |
+| `TELEGRAM_BOT_TOKEN` | empty | Token of the Telegram bot that sends alerts. Requires `TELEGRAM_CHAT_ID` and PostgreSQL. Set it for the `worker`, `alert-dispatcher`, and `api` roles. |
+| `TELEGRAM_CHAT_ID` | empty | Chat, group, or public channel (`@name`) that receives alerts. |
+| `ALERT_WEBHOOK_URL` | empty | Webhook URL that receives alerts as JSON. Requires PostgreSQL. `APP_ROLE=alert-dispatcher` needs this setting, Telegram, or both. The `api` role uses the channels to show whether messages are connected and to send a test. |
+| `PANEL_URL` | empty | Public address of the panel, such as `https://status.example.com`, for links in Telegram messages. |
 | `ALERT_FAILURE_THRESHOLD` | `3` | Consecutive incident failures before creating an outbox event. |
 | `ALERT_COOLDOWN` | `10m` | Database-enforced minimum time between alert events for one incident. |
 | `ALERT_DISPATCH_INTERVAL` | `1s` | Poll interval when no immediately available outbox batch remains. |
 | `ALERT_DISPATCH_BATCH_SIZE` | `50` | Maximum outbox events claimed and delivered concurrently per batch. |
 | `ALERT_LEASE_TIMEOUT` | `1m` | Reclaims abandoned alert events. Must be at least `ALERT_DELIVERY_TIMEOUT + 2 * DATABASE_OPERATION_TIMEOUT + 5s`, covering claim completion, HTTP delivery, database finalization, and scheduling slack. The default minimum is `40s`. Delivery remains at-least-once; receivers must deduplicate the stable `Idempotency-Key`. |
-| `ALERT_DELIVERY_TIMEOUT` | `5s` | Timeout for one webhook delivery attempt. |
+| `ALERT_DELIVERY_TIMEOUT` | `5s` | Timeout for one delivery attempt. |
 | `ALERT_MAX_ATTEMPTS` | `8` | Delivery attempts before an outbox event is marked `dead`. |
 | `ALERT_RETRY_INITIAL_BACKOFF` | `1s` | Initial persisted retry delay. |
-| `ALERT_RETRY_MAX_BACKOFF` | `5m` | Maximum exponential retry backoff. A valid webhook `Retry-After` response may extend the persisted delay up to 24 hours. |
+| `ALERT_RETRY_MAX_BACKOFF` | `5m` | Maximum exponential retry backoff. A valid `Retry-After` from the webhook or Telegram may extend the persisted delay up to 24 hours. |
 | `RETENTION_ENABLED` | `false` | Enables PostgreSQL history cleanup. Allowed only for `all` or `scheduler` roles, required for production `all`, and explicitly enabled by the supplied scheduler deployments. |
 | `RETENTION_INTERVAL` | `1m` | Delay between bounded cleanup passes. |
 | `RETENTION_BATCH_SIZE` | `10000` | Maximum rows deleted from each retained table in one pass. |
@@ -412,6 +467,9 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `CHECK_JOBS_RETENTION` | `720h` | Retains completed/dead jobs for 30 days. Active jobs are never deleted. |
 | `ALERT_OUTBOX_RETENTION` | `720h` | Retains delivered/dead alert events for 30 days. Pending/processing events are never deleted. |
 | `RESOLVED_INCIDENT_RETENTION` | `8760h` | Retains resolved incidents for 365 days and deletes them only after all related outbox rows are gone. |
+| `PANEL_ENABLED` | `true` | Serves the browser panel from API-enabled roles. The API itself does not depend on it. |
+| `PANEL_CONTACT_NAME` | empty | Name shown next to offers of help in the panel. |
+| `PANEL_CONTACT_URL` | empty | `https://` or `mailto:` address of the person who maintains this installation. Without it, the panel shows no offers. |
 | `USER_AGENT` | `site-checker` | User-Agent used for checks. |
 | `ENABLE_PPROF` | `false` | Enables `/debug/pprof/` endpoints outside production. `true` is rejected when `APP_ENV=production`. |
 

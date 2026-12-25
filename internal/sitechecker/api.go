@@ -24,6 +24,11 @@ type APIHandler struct {
 	apiKey         string
 	logger         *slog.Logger
 	requestTimeout time.Duration
+	sessions       *sessionSigner
+	crossOrigin    *http.CrossOriginProtection
+	panel          PanelSettings
+	alerts         AlertChannels
+	telegram       *TelegramClient
 }
 
 func NewAPIHandler(service *MonitorService, apiKey string, logger *slog.Logger) *APIHandler {
@@ -34,12 +39,33 @@ func NewAPIHandlerWithTimeout(service *MonitorService, apiKey string, logger *sl
 	if requestTimeout <= 0 {
 		requestTimeout = defaultDatabaseOperationTimeout
 	}
-	return &APIHandler{
+	handler := &APIHandler{
 		service:        service,
 		apiKey:         apiKey,
 		logger:         logger,
 		requestTimeout: requestTimeout,
+		crossOrigin:    http.NewCrossOriginProtection(),
 	}
+	if apiKey != "" {
+		handler.sessions = newSessionSigner(apiKey)
+	}
+	return handler
+}
+
+// SetPanelSettings provides the non-secret settings that the panel displays.
+func (h *APIHandler) SetPanelSettings(settings PanelSettings) {
+	h.panel = settings
+}
+
+// SetAlertChannels lets the API send a test message through the same channels
+// that real alerts use.
+func (h *APIHandler) SetAlertChannels(channels AlertChannels) {
+	h.alerts = channels
+}
+
+// SetTelegramClient lets the panel find the chat ID for a new bot.
+func (h *APIHandler) SetTelegramClient(client *TelegramClient) {
+	h.telegram = client
 }
 
 func (h *APIHandler) Register(mux *http.ServeMux) {
@@ -52,6 +78,17 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/monitors/{id}/check", h.requireAPIKey(h.withRequestTimeout(h.runManualCheck)))
 	mux.HandleFunc("GET /api/v1/monitors/{id}/stats", h.requireAPIKey(h.withRequestTimeout(h.getStats)))
 	mux.HandleFunc("GET /api/v1/incidents", h.requireAPIKey(h.withRequestTimeout(h.listIncidents)))
+
+	mux.HandleFunc("GET /api/v1/monitors/{id}/incidents", h.requireAPIKey(h.withRequestTimeout(h.listMonitorIncidents)))
+	mux.HandleFunc("GET /api/v1/overview", h.requireAPIKey(h.withRequestTimeout(h.getOverview)))
+	mux.HandleFunc("GET /api/v1/report", h.requireAPIKey(h.withRequestTimeout(h.getReport)))
+	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))
+	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
+	mux.HandleFunc("POST /api/v1/alerts/telegram/chats", h.requireAPIKey(h.findTelegramChats))
+
+	mux.HandleFunc("GET /api/v1/session", h.getSession)
+	mux.HandleFunc("POST /api/v1/session", h.sameOrigin(h.createSession))
+	mux.HandleFunc("DELETE /api/v1/session", h.sameOrigin(h.deleteSession))
 }
 
 func (h *APIHandler) withRequestTimeout(next http.HandlerFunc) http.HandlerFunc {
@@ -207,6 +244,10 @@ func (h *APIHandler) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
+		if h.validSession(r) {
+			h.sameOrigin(next)(w, r)
+			return
+		}
 		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "valid API key is required")
 	}
 }
@@ -217,14 +258,18 @@ func (h *APIHandler) validAPIKey(r *http.Request) bool {
 		bearerToken(r.Header.Get("Authorization")),
 	}
 	for _, candidate := range candidates {
-		if candidate == "" || len(candidate) != len(h.apiKey) {
-			continue
-		}
-		if subtle.ConstantTimeCompare([]byte(candidate), []byte(h.apiKey)) == 1 {
+		if h.matchesAPIKey(candidate) {
 			return true
 		}
 	}
 	return false
+}
+
+func (h *APIHandler) matchesAPIKey(candidate string) bool {
+	if candidate == "" || len(candidate) != len(h.apiKey) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(candidate), []byte(h.apiKey)) == 1
 }
 
 func (h *APIHandler) writeRequestError(w http.ResponseWriter, r *http.Request, statusCode int, code, message string, err error) {

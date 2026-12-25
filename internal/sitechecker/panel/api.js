@@ -1,0 +1,70 @@
+const REQUEST_TIMEOUT = 20_000;
+const PAGE_SIZE = 100;
+
+export class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let onSignedOut = () => {};
+export function whenSignedOut(callback) {
+  onSignedOut = callback;
+}
+
+async function request(method, path, body) {
+  let response;
+  try {
+    response = await fetch(`/api/v1${path}`, {
+      method,
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    });
+  } catch {
+    throw new ApiError(0, 'unreachable', 'The server did not answer.');
+  }
+  if (response.status === 204) return null;
+  const payload = await response.json().catch(() => ({}));
+  if (response.ok) return payload;
+  const error = new ApiError(response.status, payload.error?.code || 'unknown', payload.error?.message || '');
+  if (error.status === 401 && path !== '/session') onSignedOut();
+  throw error;
+}
+
+const segment = encodeURIComponent;
+
+export const api = {
+  session: () => request('GET', '/session'),
+  signIn: (key, remember) => request('POST', '/session', { api_key: key, remember }),
+  signOut: () => request('DELETE', '/session'),
+  settings: () => request('GET', '/settings'),
+  testAlert: () => request('POST', '/alerts/test'),
+  telegramChats: (token) => request('POST', '/alerts/telegram/chats', { token }),
+  async overview() {
+    const first = await request('GET', `/overview?limit=${PAGE_SIZE}`);
+    const items = first.items;
+    while (items.length < first.total) {
+      const page = await request('GET', `/overview?limit=${PAGE_SIZE}&offset=${items.length}`);
+      if (!page.items.length) break;
+      items.push(...page.items);
+    }
+    return { ...first, items };
+  },
+  monitor: (id) => request('GET', `/monitors/${segment(id)}`),
+  create: (input) => request('POST', '/monitors', input),
+  change: (id, patch) => request('PATCH', `/monitors/${segment(id)}`, patch),
+  remove: (id) => request('DELETE', `/monitors/${segment(id)}`),
+  checkNow: (id) => request('POST', `/monitors/${segment(id)}/check`),
+  checks: (id, limit, offset = 0) => request('GET', `/monitors/${segment(id)}/checks?limit=${limit}&offset=${offset}`),
+  siteIncidents: (id, limit) => request('GET', `/monitors/${segment(id)}/incidents?limit=${limit}`),
+  incidents: (status, limit, offset = 0) =>
+    request('GET', `/incidents?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`),
+  report({ from, to, buckets, ids = [] }) {
+    const query = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), buckets });
+    for (const id of ids) query.append('monitor_id', id);
+    return request('GET', `/report?${query}`);
+  },
+};

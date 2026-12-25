@@ -33,6 +33,11 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 			return fmt.Errorf("invalid alert webhook URL: %w", err)
 		}
 	}
+	if cfg.TelegramBotToken != "" {
+		if err := policy.ValidateURL(telegramAPIBaseURL); err != nil {
+			return fmt.Errorf("network settings do not allow Telegram: %w", err)
+		}
+	}
 
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
@@ -68,13 +73,19 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 	checkClient := NewCheckHTTPClient(cfg, policy)
 	checker := NewChecker(checkClient, cfg, metrics)
 	alertPolicy := AlertPolicy{
-		Enabled:          cfg.AlertWebhookURL != "",
+		Enabled:          len(cfg.AlertChannels()) > 0,
+		Channels:         cfg.AlertChannels(),
 		FailureThreshold: cfg.AlertFailureThreshold,
 		Cooldown:         cfg.AlertCooldown,
 	}
 	service := NewMonitorService(repo, checker, metrics, alertPolicy, logger)
 	service.updateTotalLinks(ctx)
 	api := NewAPIHandlerWithTimeout(service, cfg.APIKey, logger, cfg.DatabaseOperationTimeout)
+	api.SetPanelSettings(NewPanelSettings(cfg, version))
+	alertClient := &http.Client{Transport: NewSecureTransport(cfg, policy), Timeout: cfg.AlertDeliveryTimeout}
+	alertChannels := NewAlertChannels(cfg, alertClient)
+	api.SetAlertChannels(alertChannels)
+	api.SetTelegramClient(NewTelegramClient(cfg.UserAgent, alertClient))
 	var retentionRepo RetentionRepository
 	if cfg.RetentionEnabled {
 		var ok bool
@@ -84,21 +95,13 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 		}
 	}
 
-	var (
-		alertRepo   AlertOutboxRepository
-		alertSender *AlertSender
-	)
-	if roleEnabled(cfg.AppRole, "alert-dispatcher") && cfg.AlertWebhookURL != "" {
+	var alertRepo AlertOutboxRepository
+	if roleEnabled(cfg.AppRole, "alert-dispatcher") && len(alertChannels) > 0 {
 		var ok bool
 		alertRepo, ok = repo.(AlertOutboxRepository)
 		if !ok {
 			return errors.New("configured repository does not support persisted alert delivery")
 		}
-		alertClient := &http.Client{
-			Transport: NewSecureTransport(cfg, policy),
-			Timeout:   cfg.AlertDeliveryTimeout,
-		}
-		alertSender = NewAlertSender(cfg.AlertWebhookURL, cfg.UserAgent, alertClient)
 	}
 
 	var queue JobQueue
@@ -170,11 +173,11 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 			}
 		}()
 	}
-	if alertRepo != nil && alertSender != nil {
+	if alertRepo != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			RunAlertDispatcher(ctx, alertRepo, alertSender, cfg, metrics, logger)
+			RunAlertDispatcher(ctx, alertRepo, alertChannels, cfg, metrics, logger)
 		}()
 	}
 	if retentionRepo != nil {

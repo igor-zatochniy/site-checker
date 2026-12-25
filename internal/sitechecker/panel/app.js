@@ -1,0 +1,163 @@
+import { h, patch } from './dom.js';
+import { api, whenSignedOut } from './api.js';
+import * as format from './format.js';
+import { state, changed, onChange, refresh, statusOf } from './store.js';
+import { hush, onLeave, setNotice, setTopAction } from './parts.js';
+import { alertsNotice } from './alerts.js';
+import { loginView } from './login.js';
+import { openAdd, sitesView } from './sites.js';
+import { load as loadSite, siteView } from './site.js';
+import { load as loadIncidents, incidentsView } from './incidents.js';
+import { reportView } from './report.js';
+
+const VISIBLE_REFRESH = 15_000;
+const HIDDEN_REFRESH = 60_000;
+
+function route() {
+  const [, section, id] = location.pathname.split('/');
+  if (section === 'sites' && id) return { name: 'site', id: decodeURIComponent(id) };
+  return { name: section || 'sites' };
+}
+
+function navigate(address) {
+  history.pushState(null, '', address);
+  hush();
+  render();
+  arrive();
+}
+
+// A new page starts at the top, with the focus on its heading, so that a
+// screen reader says where the person is.
+function arrive() {
+  window.scrollTo(0, 0);
+  document.querySelector('#app h1')?.focus({ preventScroll: true });
+}
+
+function view() {
+  if (state.phase === 'loading') return h('p', { class: 'loading loading-page' }, state.unreachable ? 'The server does not answer. The page keeps trying.' : '');
+  if (state.phase === 'login') return loginView(enter);
+  const { name, id } = route();
+  if (name === 'site') return siteView(id, navigate);
+  if (name === 'incidents') return incidentsView();
+  if (name === 'report') return reportView(location.search);
+  return sitesView();
+}
+
+function render() {
+  patch(document.getElementById('app'), view());
+  const troubled = state.phase === 'ready' ? (state.overview?.items || []).filter((item) => statusOf(item) === 'down') : [];
+  const titles = { sites: 'Sites', site: 'Site', incidents: 'Incidents', report: 'Report' };
+  const here = route();
+  const site = here.name === 'site' && state.overview?.items.find((item) => item.monitor.id === here.id);
+  const section = state.phase === 'login' ? 'Sign in' : site ? format.siteName(site.monitor.url) : titles[here.name];
+  // The tab itself says that something is wrong, even in the background.
+  document.title = troubled.length
+    ? `(${troubled.length}) ${troubled.length === 1 ? `${format.siteName(troubled[0].monitor.url)} is down` : 'sites are down'}`
+    : `${section}, Site Checker`;
+  const icon = document.querySelector('link[rel=icon]');
+  const wanted = troubled.length ? '/assets/icon-down.svg' : '/assets/icon.svg';
+  if (icon.getAttribute('href') !== wanted) icon.setAttribute('href', wanted);
+}
+
+async function enter() {
+  state.phase = 'ready';
+  state.sessionEnded = false;
+  changed();
+  try {
+    state.settings = await api.settings();
+  } catch {
+    // The next refresh retries; the panel shows what it has.
+  }
+  await refresh();
+  arrive();
+}
+
+whenSignedOut(() => {
+  if (state.phase !== 'ready') return;
+  document.querySelector('dialog[open]')?.close();
+  Object.assign(state, { phase: 'login', sessionEnded: true });
+  changed();
+});
+
+onLeave(async () => {
+  try {
+    await api.signOut();
+  } finally {
+    Object.assign(state, { phase: 'login', sessionEnded: false, overview: null, overviewAt: null, recentIncidents: [] });
+    history.replaceState(null, '', '/');
+    changed();
+  }
+});
+
+setNotice(alertsNotice);
+setTopAction(() => (state.overview?.items.length ? h('button', { type: 'button', class: 'button', onClick: openAdd }, 'Add sites') : null));
+
+document.addEventListener('click', (event) => {
+  const link = event.target.closest?.('a[href^="/"]');
+  if (!link || link.target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  navigate(link.getAttribute('href'));
+});
+
+document.addEventListener('keydown', (event) => {
+  if (state.phase !== 'ready' || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return;
+  if (event.target.closest('input, textarea, select, [contenteditable]')) return;
+  const find = document.getElementById('find');
+  if (event.key === '/' && find) {
+    event.preventDefault();
+    find.focus();
+  } else if (event.key === 'n' && state.overview?.items.length) {
+    event.preventDefault();
+    openAdd();
+  }
+});
+
+window.addEventListener('popstate', () => { render(); arrive(); });
+
+async function tick() {
+  if (state.phase === 'loading') await begin();
+  else if (state.phase === 'ready') {
+    if (!state.settings) state.settings = await api.settings().catch(() => null);
+    await refresh();
+    const { name } = route();
+    if (!document.hidden && name === 'site') await loadSite();
+    if (!document.hidden && name === 'incidents') await loadIncidents();
+  }
+}
+
+let timer;
+function plan() {
+  clearTimeout(timer);
+  timer = setTimeout(async () => {
+    await tick();
+    plan();
+  }, document.hidden ? HIDDEN_REFRESH : VISIBLE_REFRESH);
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (!document.hidden) await tick();
+  plan();
+});
+
+async function begin() {
+  try {
+    const session = await api.session();
+    state.unreachable = false;
+    state.authRequired = session.auth_required;
+    if (session.authenticated) await enter();
+    else {
+      state.phase = 'login';
+      render();
+      document.getElementById('key').focus();
+    }
+  } catch {
+    state.unreachable = true;
+  }
+  changed();
+}
+
+onChange(render);
+begin();
+plan();
+// Relative times such as "12 seconds ago" stay true between refreshes.
+setInterval(() => { if (!document.hidden && state.phase === 'ready' && route().name !== 'report') changed(); }, 5_000);

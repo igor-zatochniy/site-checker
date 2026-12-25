@@ -1,0 +1,132 @@
+import { api } from './api.js';
+import { time } from './format.js';
+
+export const state = {
+  phase: 'loading', // loading, login, ready
+  authRequired: true,
+  sessionEnded: false,
+  settings: null,
+  overview: null,
+  overviewAt: null,
+  recentIncidents: [],
+  unreachable: false,
+  busy: new Set(), // monitor ids with a check that a person started
+};
+
+let render = () => {};
+let scheduled = false;
+export function onChange(callback) {
+  render = callback;
+}
+export function changed() {
+  if (scheduled) return;
+  scheduled = true;
+  queueMicrotask(() => {
+    scheduled = false;
+    render();
+  });
+}
+
+// Small per-browser choices, such as a closed hint. The panel works without
+// them, so a browser that refuses storage is fine.
+export const memory = {
+  get(name) {
+    try {
+      return localStorage.getItem(`site-checker.${name}`);
+    } catch {
+      return null;
+    }
+  },
+  set(name, value) {
+    try {
+      localStorage.setItem(`site-checker.${name}`, value);
+    } catch {
+      // Nothing to do: the choice lasts until the page closes.
+    }
+  },
+};
+
+export function statusOf(item) {
+  const { monitor, open_incident: incident } = item;
+  if (!monitor.enabled) return 'paused';
+  // Right after a pause or a settings change, the last result says nothing
+  // about the site as it is now.
+  const outdated = !incident && (monitor.last_error || (roundsMissed(monitor, monitor.last_checked_at) && !isLate(monitor)));
+  if (!time(monitor.last_checked_at) || outdated) return 'new';
+  if (!incident) return 'up';
+  return incident.failure_count >= threshold() ? 'down' : 'failing';
+}
+
+export const threshold = () => Math.max(1, state.settings?.alerts.failure_threshold || 3);
+
+// A check is late when two whole rounds were missed. If every site is late,
+// the checks themselves have stopped, and "all up" would be a false promise.
+export const isLate = (monitor) => monitor.enabled && roundsMissed(monitor, monitor.updated_at);
+
+const roundsMissed = (monitor, last) =>
+  Date.now() - time(last) > (monitor.interval_seconds * 2 + monitor.timeout_seconds + 90) * 1000;
+
+export const findSite = (id) => state.overview?.items.find((item) => item.monitor.id === id);
+
+let refreshing = null;
+export function refresh() {
+  refreshing ??= load().finally(() => {
+    refreshing = null;
+    changed();
+  });
+  return refreshing;
+}
+
+async function load() {
+  try {
+    const [overview, incidents] = await Promise.all([api.overview(), api.incidents('', 100)]);
+    state.overview = overview;
+    state.overviewAt = new Date();
+    state.recentIncidents = incidents.items;
+    state.unreachable = false;
+  } catch (error) {
+    if (error.status !== 401) state.unreachable = true;
+  }
+}
+
+const pause = (span) => new Promise((resolve) => setTimeout(resolve, span));
+
+// Starts a check and waits for its result. Checks run in a queue, so the
+// result arrives a little later than the answer to the request.
+export async function checkNow(monitor) {
+  if (state.busy.has(monitor.id)) return null;
+  state.busy.add(monitor.id);
+  changed();
+  try {
+    const previous = (await api.checks(monitor.id, 1)).items[0]?.id;
+    await api.checkNow(monitor.id);
+    const deadline = Date.now() + (monitor.timeout_seconds + 20) * 1000;
+    while (Date.now() < deadline) {
+      await pause(700);
+      const latest = (await api.checks(monitor.id, 1)).items[0];
+      if (latest && latest.id !== previous) return latest;
+    }
+    return null;
+  } finally {
+    state.busy.delete(monitor.id);
+    changed();
+  }
+}
+
+// Runs a task for each item, a few at a time, and keeps the order of results.
+export async function inParallel(items, task, width = 4) {
+  const results = new Array(items.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { value: await task(items[index]) };
+      } catch (error) {
+        results[index] = { error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(width, items.length) }, lane));
+  return results;
+}

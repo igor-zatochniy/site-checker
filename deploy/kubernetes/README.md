@@ -5,7 +5,7 @@ This directory contains a split backend-platform deployment for Site Checker:
 - API deployment: 2 replicas.
 - Scheduler deployment: 1 replica.
 - Worker deployment: 3 replicas by default.
-- Optional Alert Dispatcher deployment: 1 replica for persisted webhook delivery.
+- Optional Alert Dispatcher deployment: 1 replica that sends persisted alerts to Telegram and a webhook.
 - Optional local-demo overlay with PostgreSQL and RabbitMQ deployments.
 - Optional KEDA scaling by RabbitMQ queue length.
 - NetworkPolicy default-deny baseline with explicit ingress and egress allowances.
@@ -118,15 +118,17 @@ kubectl apply -k deploy/kubernetes-overlays/trusted-private-egress/
 
 Keep each `ipBlock` limited to the required destination range. The overlay enables application trust mode and adds matching egress only for Worker and Alert Dispatcher pods; it is intentionally not part of the default deployment.
 
-The base does not start the optional Alert Dispatcher. Set a non-empty `ALERT_WEBHOOK_URL` in the managed Secret before enabling it; the process intentionally fails startup when this required setting is missing. Then apply the optional deployment:
+The base does not start the optional Alert Dispatcher. Set `TELEGRAM_BOT_TOKEN` with `TELEGRAM_CHAT_ID`, `ALERT_WEBHOOK_URL`, or all three in the managed Secret before enabling it; the process intentionally fails startup when no channel is set. Then apply the optional deployment:
 
 ```bash
-kubectl -n site-checker rollout restart deployment/site-checker-worker
+kubectl -n site-checker rollout restart deployment/site-checker-worker deployment/site-checker-api
 kubectl -n site-checker rollout status deployment/site-checker-worker
 kubectl apply -k deploy/kubernetes/alerts/
 ```
 
-Workers create transactional alert events only when the same webhook setting is configured for them. Kubernetes does not refresh environment variables in running containers after a Secret update, so the worker rollout is mandatory when alerts are enabled or the webhook value changes after initial deployment.
+Workers create transactional alert events only for the channels that are configured for them. Kubernetes does not refresh environment variables in running containers after a Secret update, so the worker rollout is mandatory when alerts are enabled or a channel is added or removed after initial deployment. The API rollout keeps the panel in step.
+
+API pods have no internet egress in the base policy, so "Find my chat" and "Send a test message" in the panel cannot reach Telegram from the cluster. Find the chat ID with a local run of the panel, or add an egress rule for the API component.
 For production releases, apply the digest-pinned `site-checker-alerts-vX.Y.Z.yaml` GitHub Release asset instead of the source overlay.
 
 The scheduler enables retention with these defaults: check results 90 days, terminal jobs and delivered/dead outbox events 30 days, and resolved incidents 365 days. Cleanup deletes at most 10,000 rows per table each minute and never removes active jobs, pending/processing alerts, open incidents, or incidents that still have outbox rows. Adjust the retention values in `configmap.yaml` before deployment when longer history is required.
