@@ -370,7 +370,7 @@ func validateContactURL(raw string) error {
 			return errors.New("must include an email address")
 		}
 	default:
-		return errors.New("must start with https:// or mailto:")
+		return errors.New("must be an https:// or mailto: address")
 	}
 	return nil
 }
