@@ -45,7 +45,10 @@ services:
       RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL with percent-encoded credentials}"
       API_KEY: ${API_KEY}
       AUTH_DISABLED: ${AUTH_DISABLED:-false}
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
       ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
+      PANEL_URL: "${PANEL_URL:-}"
       PANEL_CONTACT_NAME: "${PANEL_CONTACT_NAME:-}"
       PANEL_CONTACT_URL: "${PANEL_CONTACT_URL:-}"
       HEALTH_ADDR: :8080
@@ -93,6 +96,8 @@ services:
       QUEUE_TYPE: rabbitmq
       RABBITMQ_URL: "${RABBITMQ_URL:?Set RABBITMQ_URL with percent-encoded credentials}"
       WORKER_COUNT: "5"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
       ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
       HEALTH_ADDR: :8080
     depends_on:
@@ -110,7 +115,10 @@ services:
       APP_ROLE: alert-dispatcher
       STORAGE_TYPE: postgres
       DATABASE_URL: "${DATABASE_URL:?Set DATABASE_URL with percent-encoded credentials}"
+      TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
       ALERT_WEBHOOK_URL: "${ALERT_WEBHOOK_URL:-}"
+      PANEL_URL: "${PANEL_URL:-}"
       ALERT_FAILURE_THRESHOLD: "3"
       ALERT_COOLDOWN: 10m
       HEALTH_ADDR: :8080
