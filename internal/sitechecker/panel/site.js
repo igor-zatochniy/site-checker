@@ -4,6 +4,7 @@ import * as format from './format.js';
 import { state, changed, refresh, checkNow, statusOf, threshold, isLate } from './store.js';
 import { bars, copyAndSay, hidden, icons, openDialog, say, shell } from './parts.js';
 import { failure } from './sites.js';
+import { connected, trouble } from './alerts.js';
 
 const CHART = 60;
 const PAGE = 100;
@@ -59,7 +60,7 @@ function summary(status, monitor, incident) {
   if (status === 'up') return `Answered in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   const { short } = format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds);
   const alerted = format.time(incident.last_alerted_at);
-  const message = alerted ? `, alert at ${format.since(alerted)}` : status === 'down' && !state.settings?.alerts.enabled ? ', nobody got a message' : '';
+  const message = alerted && !trouble() ? `, alert at ${format.since(alerted)}` : status === 'down' && !connected() ? ', nobody got a message' : '';
   return `${short} since ${format.since(format.time(incident.first_failure_at))}${message}`;
 }
 

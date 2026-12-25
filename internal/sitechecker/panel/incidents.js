@@ -3,6 +3,7 @@ import { api } from './api.js';
 import * as format from './format.js';
 import { state, changed, findSite, threshold } from './store.js';
 import { icons, shell } from './parts.js';
+import { connected, openAlerts, rule } from './alerts.js';
 
 const PAGE = 50;
 const list = { status: '', items: null, total: 0, failed: false, limit: PAGE };
@@ -39,13 +40,6 @@ function row(incident) {
     h('td', { role: 'cell', class: 'i-alerts right' }, format.number(incident.alert_count), h('span', { class: 'small-label' }, incident.alert_count === 1 ? ' alert' : ' alerts')));
 }
 
-function rule() {
-  const alerts = state.settings?.alerts;
-  if (!alerts) return '';
-  if (!alerts.enabled) return `A site counts as down after ${alerts.failure_threshold} failures in a row. Messages are not connected yet.`;
-  return `A message goes out after ${alerts.failure_threshold} failures in a row, then at most once in ${format.duration(alerts.cooldown_seconds * 1000)}.`;
-}
-
 export function incidentsView() {
   if (!list.items && !list.failed && !list.asked) {
     list.asked = true;
@@ -63,6 +57,6 @@ export function incidentsView() {
           h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, column('Site'), column('Started'), column('Lasted'), column('Reason'), column('Failures', true), column('Alerts', true))),
           h('tbody', { role: 'rowgroup' }, list.items.map(row))),
     list.items && list.items.length < list.total ? h('button', { type: 'button', class: 'text-button', onClick: () => { list.limit += PAGE; load(); } }, 'Show older incidents') : null,
-    list.items ? h('p', { class: 'updated' }, rule()) : null,
+    list.items ? h('p', { class: 'updated' }, `${rule()} `, h('button', { type: 'button', class: 'link', onClick: openAlerts }, connected() ? 'Check messages' : 'Connect messages')) : null,
   ]);
 }

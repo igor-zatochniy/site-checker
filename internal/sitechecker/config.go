@@ -95,6 +95,8 @@ type Config struct {
 	SeedDefaultLinks          bool
 	ExpectedStatus            StatusPolicy
 	AlertWebhookURL           string
+	TelegramBotToken          string
+	TelegramChatID            string
 	AlertFailureThreshold     int
 	AlertCooldown             time.Duration
 	AlertDispatchInterval     time.Duration
@@ -116,6 +118,20 @@ type Config struct {
 	PanelEnabled              bool
 	PanelContactName          string
 	PanelContactURL           string
+	PanelURL                  string
+}
+
+// AlertChannels lists where alerts go. An empty list means that nobody gets
+// a message.
+func (c Config) AlertChannels() []string {
+	var channels []string
+	if c.TelegramBotToken != "" {
+		channels = append(channels, alertChannelTelegram)
+	}
+	if c.AlertWebhookURL != "" {
+		channels = append(channels, alertChannelWebhook)
+	}
+	return channels
 }
 
 func LoadConfig() (Config, error) {
@@ -184,6 +200,8 @@ func LoadConfig() (Config, error) {
 	cfg.SeedURLsFile = envString("SEED_URLS_FILE", cfg.URLsFile)
 	cfg.SeedDefaultLinks = envBool("SEED_DEFAULT_LINKS", false, &errs) || cfg.AppEnv == "demo"
 	cfg.AlertWebhookURL = envString("ALERT_WEBHOOK_URL", "")
+	cfg.TelegramBotToken = envString("TELEGRAM_BOT_TOKEN", "")
+	cfg.TelegramChatID = envString("TELEGRAM_CHAT_ID", "")
 	cfg.AlertFailureThreshold = envInt("ALERT_FAILURE_THRESHOLD", defaultAlertFailureThreshold, 1, 100, &errs)
 	cfg.AlertCooldown = envDuration("ALERT_COOLDOWN", defaultAlertCooldown, 0, 24*time.Hour, &errs)
 	cfg.AlertDispatchInterval = envDuration("ALERT_DISPATCH_INTERVAL", defaultAlertDispatchInterval, 100*time.Millisecond, time.Minute, &errs)
@@ -208,6 +226,12 @@ func LoadConfig() (Config, error) {
 	if err := validateContactURL(cfg.PanelContactURL); err != nil {
 		errs = append(errs, fmt.Errorf("PANEL_CONTACT_URL: %w", err))
 	}
+	cfg.PanelURL = strings.TrimRight(envString("PANEL_URL", ""), "/")
+	if cfg.PanelURL != "" {
+		if err := validateHTTPURLShape(cfg.PanelURL); err != nil {
+			errs = append(errs, fmt.Errorf("PANEL_URL: %w", err))
+		}
+	}
 
 	statusPolicy, err := ParseStatusPolicy(envString("EXPECTED_STATUS", defaultExpectedStatus))
 	if err != nil {
@@ -219,12 +243,22 @@ func LoadConfig() (Config, error) {
 		if err := validateHTTPURLShape(cfg.AlertWebhookURL); err != nil {
 			errs = append(errs, fmt.Errorf("ALERT_WEBHOOK_URL: %w", err))
 		}
-		if cfg.StorageType != "postgres" {
-			errs = append(errs, errors.New("STORAGE_TYPE=postgres is required when ALERT_WEBHOOK_URL is configured"))
-		}
 	}
-	if cfg.AppRole == "alert-dispatcher" && cfg.AlertWebhookURL == "" {
-		errs = append(errs, errors.New("ALERT_WEBHOOK_URL is required for APP_ROLE=alert-dispatcher"))
+	if (cfg.TelegramBotToken == "") != (cfg.TelegramChatID == "") {
+		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together"))
+	}
+	if cfg.TelegramBotToken != "" && !telegramTokenPattern.MatchString(cfg.TelegramBotToken) {
+		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN must look like 123456789:AAE..., as @BotFather gives it"))
+	}
+	if cfg.TelegramChatID != "" && !telegramChatIDPattern.MatchString(cfg.TelegramChatID) {
+		errs = append(errs, errors.New("TELEGRAM_CHAT_ID must be a number such as 123456789 or -1001234567890, or a public @name"))
+	}
+	alertChannels := cfg.AlertChannels()
+	if len(alertChannels) > 0 && cfg.StorageType != "postgres" {
+		errs = append(errs, errors.New("STORAGE_TYPE=postgres is required when TELEGRAM_BOT_TOKEN or ALERT_WEBHOOK_URL is configured"))
+	}
+	if cfg.AppRole == "alert-dispatcher" && len(alertChannels) == 0 {
+		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN with TELEGRAM_CHAT_ID, or ALERT_WEBHOOK_URL, is required for APP_ROLE=alert-dispatcher"))
 	}
 	if cfg.AlertRetryMaxBackoff < cfg.AlertRetryInitialBackoff {
 		errs = append(errs, errors.New("ALERT_RETRY_MAX_BACKOFF must be greater than or equal to ALERT_RETRY_INITIAL_BACKOFF"))

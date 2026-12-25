@@ -2,7 +2,8 @@ import { h, patch } from './dom.js';
 import { api, whenSignedOut } from './api.js';
 import * as format from './format.js';
 import { state, changed, onChange, refresh, statusOf } from './store.js';
-import { hush, onLeave, setTopAction } from './parts.js';
+import { hush, onLeave, setNotice, setTopAction } from './parts.js';
+import { alertsNotice } from './alerts.js';
 import { loginView } from './login.js';
 import { openAdd, sitesView } from './sites.js';
 import { load as loadSite, siteView } from './site.js';
@@ -88,6 +89,7 @@ onLeave(async () => {
   }
 });
 
+setNotice(alertsNotice);
 setTopAction(() => (state.overview?.items.length ? h('button', { type: 'button', class: 'button', onClick: openAdd }, 'Add sites') : null));
 
 document.addEventListener('click', (event) => {

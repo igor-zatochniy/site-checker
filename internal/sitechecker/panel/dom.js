@@ -20,9 +20,12 @@ export function h(tag, props, ...children) {
     else if (PROPERTIES.has(name)) node[name] = value;
     else node.setAttribute(name, value === true ? '' : value);
   }
-  node.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false));
+  node.append(...present(children));
   return node;
 }
+
+// A view leaves out a part with null or false.
+const present = (children) => children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== false);
 
 function setStyle(node, style) {
   for (const [name, value] of Object.entries(style)) node.style.setProperty(name, value);
@@ -40,7 +43,7 @@ function dispatch(event) {
 
 export function patch(container, view) {
   const focused = document.activeElement;
-  patchChildren(container, [view].flat());
+  patchChildren(container, present([view]));
   if (focused && focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
 }
 

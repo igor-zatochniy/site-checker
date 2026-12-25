@@ -39,9 +39,10 @@ type PanelSettings struct {
 }
 
 type PanelAlerts struct {
-	Enabled          bool `json:"enabled"`
-	FailureThreshold int  `json:"failure_threshold"`
-	CooldownSeconds  int  `json:"cooldown_seconds"`
+	Enabled          bool     `json:"enabled"`
+	Channels         []string `json:"channels"`
+	FailureThreshold int      `json:"failure_threshold"`
+	CooldownSeconds  int      `json:"cooldown_seconds"`
 }
 
 type PanelContact struct {
@@ -50,10 +51,12 @@ type PanelContact struct {
 }
 
 func NewPanelSettings(cfg Config, version string) PanelSettings {
+	channels := cfg.AlertChannels()
 	settings := PanelSettings{
 		Version: version,
 		Alerts: PanelAlerts{
-			Enabled:          cfg.AlertWebhookURL != "",
+			Enabled:          len(channels) > 0,
+			Channels:         append([]string{}, channels...),
 			FailureThreshold: cfg.AlertFailureThreshold,
 			CooldownSeconds:  int(cfg.AlertCooldown / time.Second),
 		},

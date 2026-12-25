@@ -2,7 +2,8 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
 import { state, changed, refresh, checkNow, inParallel, statusOf, threshold, isLate, memory } from './store.js';
-import { bars, closeButton, hidden, icons, offer, openAlertsHelp, openDialog, say, shell } from './parts.js';
+import { bars, closeButton, hidden, icons, offer, openDialog, say, shell } from './parts.js';
+import { connected, openAlerts, trouble } from './alerts.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
@@ -70,7 +71,7 @@ function banner(all) {
     const first = down[0];
     const single = down.length === 1;
     const alerted = down.map((row) => format.time(row.open_incident.last_alerted_at)).filter(Boolean);
-    const message = alerted.length ? ` Alert at ${format.since(new Date(Math.max(...alerted)))}.` : state.settings?.alerts.enabled ? '' : [' Nobody got a message. ', h('button', { type: 'button', class: 'link on-color', onClick: openAlertsHelp }, 'Connect messages')];
+    const message = trouble() ? '' : alerted.length ? ` Alert at ${format.since(new Date(Math.max(...alerted)))}.` : connected() ? '' : [' Nobody got a message. ', h('button', { type: 'button', class: 'link on-color', onClick: openAlerts }, 'Connect messages')];
     const what = single
       ? `${cause(first).short} since ${format.since(starts[0])}, ${format.plural(first.open_incident.failure_count, 'check')} in a row.`
       : `${down.slice(0, 3).map((row) => row.name).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''}. The first one since ${format.since(new Date(Math.min(...starts)))}.`;
@@ -98,7 +99,7 @@ function hero(kind, title, text, ...actions) {
 
 const isNight = (date) => date.getHours() >= 22 || date.getHours() < 7;
 
-export function weekOutages() {
+function weekOutages() {
   const from = Date.now() - 7 * format.DAY;
   return state.recentIncidents.filter((incident) => incident.failure_count >= threshold() && format.time(incident.first_failure_at) >= from);
 }
@@ -263,7 +264,7 @@ function firstRun() {
 function setup(all) {
   const steps = [
     { done: true, text: 'Add your sites' },
-    { done: Boolean(state.settings?.alerts.enabled), text: 'Get a message about every outage', action: h('button', { type: 'button', class: 'button small', onClick: openAlertsHelp }, 'Connect') },
+    { done: connected(), text: 'Get a message about every outage', action: h('button', { type: 'button', class: 'button small', onClick: openAlerts }, 'Connect') },
     { done: Boolean(memory.get('report-sent')), text: 'Send a client the first report', action: h('a', { class: 'button small quiet', href: '/report' }, 'Open the report') },
   ];
   const done = steps.filter((step) => step.done).length;
@@ -278,15 +279,7 @@ function setup(all) {
 function offers(all) {
   if (all.some((row) => row.status === 'down' || row.status === 'failing')) return null;
   if (setup(all)) return null;
-  const ended = weekOutages().find((incident) => format.time(incident.resolved_at));
-  const site = ended && state.overview.items.find((item) => item.monitor.id === ended.monitor_id);
-  const span = ended && format.duration(format.time(ended.resolved_at) - format.time(ended.first_failure_at));
-  return (site && offer({
-    name: 'recovery',
-    title: 'Hear when a site is back, too',
-    text: `${format.siteName(site.monitor.url)} was down for ${span} this week.${ended.alert_count ? ' You got a message when it started.' : ''} Another message can say when it is over.`,
-    message: 'Hello! I want Site Checker to send a message when a site is back up.',
-  })) || (all.length >= 10 && offer({
+  return (all.length >= 10 && offer({
     name: 'reports',
     title: 'Reports that send themselves',
     text: `You watch ${all.length} sites. Each client can get a monthly report by email, with your logo.`,

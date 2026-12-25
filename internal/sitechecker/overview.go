@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +79,32 @@ type OverviewRepository interface {
 	Report(ctx context.Context, query ReportQuery) ([]MonitorReport, error)
 }
 
+const (
+	alertStuckAfter    = 2 * time.Minute
+	alertTroubleWindow = 24 * time.Hour
+)
+
+// AlertTrouble describes alerts that did not reach anyone. Without it, a
+// blocked bot or a stopped dispatcher would look like a quiet day.
+type AlertTrouble struct {
+	Count     int       `json:"count"`
+	Since     time.Time `json:"since"`
+	LastError string    `json:"last_error,omitempty"`
+}
+
+// AlertTroubleRepository is implemented by storage that keeps alerts.
+type AlertTroubleRepository interface {
+	AlertTrouble(ctx context.Context, channels []string) (*AlertTrouble, error)
+}
+
+func (h *APIHandler) alertTrouble(ctx context.Context) (*AlertTrouble, error) {
+	repo, ok := h.service.repo.(AlertTroubleRepository)
+	if !ok || len(h.alerts) == 0 {
+		return nil, nil
+	}
+	return repo.AlertTrouble(ctx, slices.Collect(maps.Keys(h.alerts)))
+}
+
 func (s *MonitorService) overviewRepository() (OverviewRepository, error) {
 	repo, ok := s.repo.(OverviewRepository)
 	if !ok {
@@ -105,14 +133,23 @@ func (h *APIHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []MonitorOverview{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"items":        items,
 		"total":        total,
 		"offset":       offset,
 		"limit":        limit,
 		"generated_at": now,
 		"window_days":  int(overviewWindow / (24 * time.Hour)),
-	})
+	}
+	trouble, err := h.alertTrouble(r.Context())
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	if trouble != nil {
+		response["alert_trouble"] = trouble
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *APIHandler) listMonitorIncidents(w http.ResponseWriter, r *http.Request) {

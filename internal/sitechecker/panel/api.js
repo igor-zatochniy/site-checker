@@ -41,6 +41,8 @@ export const api = {
   signIn: (key, remember) => request('POST', '/session', { api_key: key, remember }),
   signOut: () => request('DELETE', '/session'),
   settings: () => request('GET', '/settings'),
+  testAlert: () => request('POST', '/alerts/test'),
+  telegramChats: (token) => request('POST', '/alerts/telegram/chats', { token }),
   async overview() {
     const first = await request('GET', `/overview?limit=${PAGE_SIZE}`);
     const items = first.items;

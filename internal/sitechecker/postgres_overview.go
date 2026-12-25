@@ -233,3 +233,39 @@ func (r *PostgresMonitorRepository) Report(ctx context.Context, query ReportQuer
 	}
 	return reports, nil
 }
+
+// AlertTrouble counts alerts that wait for too long, and alerts given up
+// within the last day unless a later one got through the same channel.
+func (r *PostgresMonitorRepository) AlertTrouble(ctx context.Context, channels []string) (*AlertTrouble, error) {
+	ctx, cancel := r.operationContext(ctx)
+	defer cancel()
+	var (
+		trouble AlertTrouble
+		since   *time.Time
+	)
+	err := r.pool.QueryRow(ctx, `
+		SELECT count(*), min(created_at),
+			COALESCE((array_agg(last_error ORDER BY updated_at DESC) FILTER (WHERE last_error <> ''))[1], '')
+		FROM alert_outbox AS stuck
+		WHERE channel = ANY($1)
+			AND (
+				(status IN ('pending', 'processing') AND created_at < now() - ($2::bigint * interval '1 microsecond'))
+				OR (
+					status = 'dead'
+					AND updated_at >= now() - ($3::bigint * interval '1 microsecond')
+					AND NOT EXISTS (
+						SELECT 1
+						FROM alert_outbox AS later
+						WHERE later.channel = stuck.channel
+							AND later.status = 'delivered'
+							AND later.updated_at > stuck.updated_at
+					)
+				)
+			)
+	`, channels, alertStuckAfter.Microseconds(), alertTroubleWindow.Microseconds()).Scan(&trouble.Count, &since, &trouble.LastError)
+	if err != nil || since == nil {
+		return nil, err
+	}
+	trouble.Since = since.UTC()
+	return &trouble, nil
+}

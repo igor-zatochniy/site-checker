@@ -2,6 +2,7 @@ package sitechecker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,24 +20,44 @@ import (
 var ErrStaleAlertLease = errors.New("alert outbox lease is no longer active")
 
 const (
-	alertEventIncidentFailure = "incident.failure"
-	maxAlertRetryAfter        = 24 * time.Hour
+	alertEventIncidentFailure  = "incident.failure"
+	alertEventIncidentRecovery = "incident.recovery"
+	alertEventTest             = "test"
+
+	alertChannelWebhook  = "webhook"
+	alertChannelTelegram = "telegram"
+
+	maxAlertRetryAfter = 24 * time.Hour
 )
 
 type AlertDeliveryError struct {
+	Channel    string
 	StatusCode int
+	Reason     string
 	Permanent  bool
 	RetryAfter time.Duration
 }
 
 func (e *AlertDeliveryError) Error() string {
-	return fmt.Sprintf("alert webhook returned status %d", e.StatusCode)
+	message := fmt.Sprintf("alert %s returned status %d", cmp.Or(e.Channel, alertChannelWebhook), e.StatusCode)
+	if e.Reason != "" {
+		message += ": " + e.Reason
+	}
+	return message
 }
 
 type AlertPolicy struct {
 	Enabled          bool
+	Channels         []string
 	FailureThreshold int
 	Cooldown         time.Duration
+}
+
+func (p AlertPolicy) channels() []string {
+	if len(p.Channels) == 0 {
+		return []string{alertChannelWebhook}
+	}
+	return p.Channels
 }
 
 type AlertPayload struct {
@@ -47,7 +68,10 @@ type AlertPayload struct {
 	StatusCode          int       `json:"status_code"`
 	Error               string    `json:"error,omitempty"`
 	ConsecutiveFailures int       `json:"consecutive_failures"`
+	AlertNumber         int       `json:"alert_number,omitempty"`
 	CheckedAt           time.Time `json:"checked_at"`
+	StartedAt           time.Time `json:"started_at,omitzero"`
+	ResolvedAt          time.Time `json:"resolved_at,omitzero"`
 }
 
 type AlertOutboxEvent struct {
@@ -55,6 +79,7 @@ type AlertOutboxEvent struct {
 	IdempotencyKey string
 	IncidentID     string
 	MonitorID      string
+	Channel        string
 	Payload        AlertPayload
 	AttemptCount   int
 	LeaseToken     string
@@ -66,6 +91,43 @@ type AlertOutboxRepository interface {
 	MarkAlertFailed(ctx context.Context, id, leaseToken, lastError string, retryDelay time.Duration, dead bool) error
 }
 
+// AlertDeliverer sends one event to one place.
+type AlertDeliverer interface {
+	Send(ctx context.Context, event AlertOutboxEvent) error
+}
+
+// AlertChannels sends each event to the channel that it was created for.
+type AlertChannels map[string]AlertDeliverer
+
+func NewAlertChannels(cfg Config, client *http.Client) AlertChannels {
+	channels := make(AlertChannels)
+	if cfg.AlertWebhookURL != "" {
+		channels[alertChannelWebhook] = NewAlertSender(cfg.AlertWebhookURL, cfg.UserAgent, client)
+	}
+	if cfg.TelegramBotToken != "" {
+		channels[alertChannelTelegram] = NewTelegramSender(cfg.TelegramBotToken, cfg.TelegramChatID, cfg.PanelURL, NewTelegramClient(cfg.UserAgent, client))
+	}
+	return channels
+}
+
+func (c AlertChannels) Send(ctx context.Context, event AlertOutboxEvent) error {
+	channel, configured := c[event.Channel]
+	if !configured {
+		return &UnknownAlertChannelError{Channel: event.Channel}
+	}
+	return channel.Send(ctx, event)
+}
+
+// UnknownAlertChannelError means that an event waits for a channel that this
+// process has no settings for, for example after the channel was turned off.
+type UnknownAlertChannelError struct {
+	Channel string
+}
+
+func (e *UnknownAlertChannelError) Error() string {
+	return fmt.Sprintf("alert channel %q is not configured", e.Channel)
+}
+
 type AlertSender struct {
 	webhookURL string
 	userAgent  string
@@ -73,6 +135,14 @@ type AlertSender struct {
 }
 
 func NewAlertSender(webhookURL, userAgent string, client *http.Client) *AlertSender {
+	return &AlertSender{
+		webhookURL: webhookURL,
+		userAgent:  userAgent,
+		client:     withoutRedirects(client),
+	}
+}
+
+func withoutRedirects(client *http.Client) *http.Client {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -80,11 +150,7 @@ func NewAlertSender(webhookURL, userAgent string, client *http.Client) *AlertSen
 	alertClient.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &AlertSender{
-		webhookURL: webhookURL,
-		userAgent:  userAgent,
-		client:     &alertClient,
-	}
+	return &alertClient
 }
 
 func (s *AlertSender) Send(ctx context.Context, event AlertOutboxEvent) error {
@@ -110,6 +176,7 @@ func (s *AlertSender) Send(ctx context.Context, event AlertOutboxEvent) error {
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return &AlertDeliveryError{
+			Channel:    alertChannelWebhook,
 			StatusCode: resp.StatusCode,
 			Permanent:  isPermanentAlertStatus(resp.StatusCode),
 			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), resp.Header.Get("Date")),
@@ -167,7 +234,7 @@ func parseRetryAfter(value, responseDate string) time.Duration {
 	return delay
 }
 
-func RunAlertDispatcher(ctx context.Context, repo AlertOutboxRepository, sender *AlertSender, cfg Config, metrics *Metrics, logger *slog.Logger) {
+func RunAlertDispatcher(ctx context.Context, repo AlertOutboxRepository, sender AlertDeliverer, cfg Config, metrics *Metrics, logger *slog.Logger) {
 	ticker := time.NewTicker(cfg.AlertDispatchInterval)
 	defer ticker.Stop()
 
@@ -193,7 +260,7 @@ func RunAlertDispatcher(ctx context.Context, repo AlertOutboxRepository, sender 
 	}
 }
 
-func dispatchAlertBatch(ctx context.Context, repo AlertOutboxRepository, sender *AlertSender, cfg Config, metrics *Metrics, logger *slog.Logger) (int, error) {
+func dispatchAlertBatch(ctx context.Context, repo AlertOutboxRepository, sender AlertDeliverer, cfg Config, metrics *Metrics, logger *slog.Logger) (int, error) {
 	events, err := repo.ClaimAlerts(ctx, cfg.AlertDispatchBatchSize, cfg.AlertLeaseTimeout, cfg.AlertMaxAttempts)
 	if err != nil {
 		return 0, err
@@ -214,7 +281,7 @@ func dispatchAlertBatch(ctx context.Context, repo AlertOutboxRepository, sender 
 	return len(events), nil
 }
 
-func dispatchAlert(ctx context.Context, repo AlertOutboxRepository, sender *AlertSender, event AlertOutboxEvent, cfg Config, metrics *Metrics, logger *slog.Logger) {
+func dispatchAlert(ctx context.Context, repo AlertOutboxRepository, sender AlertDeliverer, event AlertOutboxEvent, cfg Config, metrics *Metrics, logger *slog.Logger) {
 	deliveryCtx, cancel := context.WithTimeout(ctx, cfg.AlertDeliveryTimeout)
 	deliveryErr := sender.Send(deliveryCtx, event)
 	cancel()
@@ -233,8 +300,9 @@ func dispatchAlert(ctx context.Context, repo AlertOutboxRepository, sender *Aler
 		return
 	}
 	var responseError *AlertDeliveryError
+	var unknownChannel *UnknownAlertChannelError
 	permanent := errors.As(deliveryErr, &responseError) && responseError.Permanent
-	dead := permanent || event.AttemptCount >= cfg.AlertMaxAttempts
+	dead := permanent || errors.As(deliveryErr, &unknownChannel) || event.AttemptCount >= cfg.AlertMaxAttempts
 	retryDelay := alertRetryDelay(event.AttemptCount, cfg.AlertRetryInitialBackoff, cfg.AlertRetryMaxBackoff)
 	if responseError != nil && responseError.RetryAfter > retryDelay {
 		retryDelay = responseError.RetryAfter

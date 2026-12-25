@@ -34,30 +34,7 @@ func assertOverviewRepository(t *testing.T, ctx context.Context, repo overviewTe
 	}
 	check := func(monitor Monitor, success bool, latency int64) {
 		t.Helper()
-		job, _, err := repo.CreateManualJob(ctx, monitor.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		claimed, err := repo.ClaimDueJobs(ctx, 10, time.Minute, 3)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, claim := range claimed {
-			if err := repo.MarkJobPublished(ctx, claim.PublicationClaim()); err != nil {
-				t.Fatal(err)
-			}
-		}
-		lease, err := repo.MarkJobProcessing(ctx, monitor.ID, job.ID, job.Attempt+1, time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
-		record := CheckRecord{ID: newID("check"), JobID: job.ID, MonitorID: monitor.ID, StatusCode: 200, LatencyMS: latency, Success: success, CheckedAt: time.Now().UTC()}
-		if !success {
-			record.StatusCode, record.Error = 503, "unexpected status 503"
-		}
-		if _, err := repo.AddCheck(ctx, record, lease, AlertPolicy{}); err != nil {
-			t.Fatal(err)
-		}
+		addTestCheck(t, ctx, repo, monitor, success, latency, AlertPolicy{})
 	}
 
 	failing := create("http://1.1.1.1/failing")
@@ -127,6 +104,35 @@ func assertOverviewRepository(t *testing.T, ctx context.Context, repo overviewTe
 	past, err := repo.Report(ctx, ReportQuery{From: start.Add(-time.Hour), To: start, Buckets: 2})
 	if err != nil || past[0].Stats.ChecksTotal != 0 || len(past[0].Incidents) != 0 {
 		t.Fatalf("a past report must be empty: %+v, error = %v", past, err)
+	}
+}
+
+// addTestCheck moves one check through the same job states as a real one.
+func addTestCheck(t *testing.T, ctx context.Context, repo MonitorRepository, monitor Monitor, success bool, latency int64, policy AlertPolicy) {
+	t.Helper()
+	job, _, err := repo.CreateManualJob(ctx, monitor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := repo.ClaimDueJobs(ctx, 10, time.Minute, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, claim := range claimed {
+		if err := repo.MarkJobPublished(ctx, claim.PublicationClaim()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lease, err := repo.MarkJobProcessing(ctx, monitor.ID, job.ID, job.Attempt+1, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := CheckRecord{ID: newID("check"), JobID: job.ID, MonitorID: monitor.ID, StatusCode: 200, LatencyMS: latency, Success: success, CheckedAt: time.Now().UTC()}
+	if !success {
+		record.StatusCode, record.Error = 503, "unexpected status 503"
+	}
+	if _, err := repo.AddCheck(ctx, record, lease, policy); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -27,6 +27,8 @@ type APIHandler struct {
 	sessions       *sessionSigner
 	crossOrigin    *http.CrossOriginProtection
 	panel          PanelSettings
+	alerts         AlertChannels
+	telegram       *TelegramClient
 }
 
 func NewAPIHandler(service *MonitorService, apiKey string, logger *slog.Logger) *APIHandler {
@@ -55,6 +57,17 @@ func (h *APIHandler) SetPanelSettings(settings PanelSettings) {
 	h.panel = settings
 }
 
+// SetAlertChannels lets the API send a test message through the same channels
+// that real alerts use.
+func (h *APIHandler) SetAlertChannels(channels AlertChannels) {
+	h.alerts = channels
+}
+
+// SetTelegramClient lets the panel find the chat ID for a new bot.
+func (h *APIHandler) SetTelegramClient(client *TelegramClient) {
+	h.telegram = client
+}
+
 func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/monitors", h.requireAPIKey(h.withRequestTimeout(h.createMonitor)))
 	mux.HandleFunc("GET /api/v1/monitors", h.requireAPIKey(h.withRequestTimeout(h.listMonitors)))
@@ -70,6 +83,8 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/overview", h.requireAPIKey(h.withRequestTimeout(h.getOverview)))
 	mux.HandleFunc("GET /api/v1/report", h.requireAPIKey(h.withRequestTimeout(h.getReport)))
 	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))
+	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
+	mux.HandleFunc("POST /api/v1/alerts/telegram/chats", h.requireAPIKey(h.findTelegramChats))
 
 	mux.HandleFunc("GET /api/v1/session", h.getSession)
 	mux.HandleFunc("POST /api/v1/session", h.sameOrigin(h.createSession))

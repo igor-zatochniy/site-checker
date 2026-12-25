@@ -297,6 +297,69 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PanelSettings"
+  /api/v1/alerts/test:
+    post:
+      tags: [Overview]
+      summary: Send a test message to every configured alert channel
+      operationId: sendTestAlert
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: No alert channel is configured
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Result for each channel
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TestAlertResponse"
+  /api/v1/alerts/telegram/chats:
+    post:
+      tags: [Overview]
+      summary: Find the chats that a Telegram bot can write to
+      description: >-
+        Asks Telegram for the bot's name and for the chats that wrote to it or
+        added it during the last day. The token is sent to Telegram and is not stored.
+      operationId: findTelegramChats
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  example: "123456789:AAE..."
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: Telegram does not know this token
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Telegram did not answer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: The bot and its chats, newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TelegramChatsResponse"
   /api/v1/session:
     get:
       tags: [Session]
@@ -740,6 +803,23 @@ components:
         window_days:
           type: integer
           description: Number of days that `stats` covers.
+        alert_trouble:
+          $ref: "#/components/schemas/AlertTrouble"
+    AlertTrouble:
+      type: object
+      description: >-
+        Alerts that have waited for more than two minutes, or were given up during
+        the last day. Absent when nothing is wrong.
+      required: [count, since]
+      properties:
+        count:
+          type: integer
+        since:
+          type: string
+          format: date-time
+        last_error:
+          type: string
+          description: Absent when nobody has tried to send the alerts yet.
     MonitorReport:
       type: object
       required: [monitor, stats, buckets, incidents]
@@ -779,10 +859,15 @@ components:
           type: string
         alerts:
           type: object
-          required: [enabled, failure_threshold, cooldown_seconds]
+          required: [enabled, channels, failure_threshold, cooldown_seconds]
           properties:
             enabled:
               type: boolean
+            channels:
+              type: array
+              items:
+                type: string
+                enum: [telegram, webhook]
             failure_threshold:
               type: integer
             cooldown_seconds:
@@ -795,6 +880,43 @@ components:
               type: string
             url:
               type: string
+    TestAlertResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [channel, delivered]
+            properties:
+              channel:
+                type: string
+                enum: [telegram, webhook]
+              delivered:
+                type: boolean
+              error:
+                type: string
+    TelegramChatsResponse:
+      type: object
+      required: [bot, chats]
+      properties:
+        bot:
+          type: string
+          description: Username of the bot without `@`.
+        chats:
+          type: array
+          items:
+            type: object
+            required: [id, name, type]
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              type:
+                type: string
+                enum: [private, group, supergroup, channel]
     SessionState:
       type: object
       required: [authenticated, auth_required]

@@ -48,7 +48,7 @@ export function shell(section, content, { banner = null } = {}) {
         link('/report', 'Report')),
       h('div', { id: 'top-actions', class: 'top-actions' }, topAction()))),
     state.unreachable ? h('div', { class: 'notice', role: 'alert' }, h('div', { class: 'wrap' },
-      state.overviewAt ? 'The server does not answer. You see the last known state; the page keeps trying.' : 'The server does not answer. The page keeps trying.')) : null,
+      state.overviewAt ? 'The server does not answer. You see the last known state; the page keeps trying.' : 'The server does not answer. The page keeps trying.')) : notice(),
     h('main', { id: 'content', tabindex: '-1' }, banner, h('div', { class: 'wrap main' }, content)),
     h('footer', { class: 'wrap foot' },
       h('span', {}, `Site Checker ${state.settings?.version || ''}`.trim()),
@@ -57,9 +57,13 @@ export function shell(section, content, { banner = null } = {}) {
 }
 
 let topAction = () => null;
+let notice = () => null;
 let leave = () => {};
 export function setTopAction(view) {
   topAction = view;
+}
+export function setNotice(view) {
+  notice = view;
 }
 export function onLeave(callback) {
   leave = callback;
@@ -111,10 +115,13 @@ export async function copyAndSay(text, done) {
 }
 
 // The native dialog keeps focus inside, closes on Escape and returns focus.
-export function openDialog(view, { drawer = false, label } = {}) {
+export function openDialog(view, { drawer = false, label, onClose } = {}) {
   const dialog = h('dialog', { class: drawer ? 'dialog drawer' : 'dialog', 'aria-labelledby': label });
   const controls = { close: () => dialog.close(), update: () => patch(dialog, view(controls)) };
-  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    onClose?.();
+  });
   dialog.addEventListener('mousedown', (event) => {
     if (event.target === dialog) dialog.close();
   });
@@ -154,23 +161,4 @@ export function offer({ name, title, text, message }) {
     h('div', { class: 'offer-actions' },
       h('a', { class: 'button', href: contactLink(message), target: '_blank', rel: 'noopener' }, `Ask ${contactName()}`),
       h('button', { type: 'button', class: 'button quiet', onClick: close }, 'No, thanks')));
-}
-
-export function openAlertsHelp() {
-  const setting = "ALERT_WEBHOOK_URL='https://your-webhook-address'";
-  const command = 'docker compose --profile alerts up --build -d';
-  let copied = '';
-  const code = (text, controls) => h('div', { class: 'code' }, h('code', {}, text),
-    h('button', { type: 'button', onClick: async () => { copied = await copy(text) ? text : ''; controls.update(); } }, copied === text ? 'Copied' : 'Copy'));
-  openDialog((controls) => [
-    h('div', { class: 'dialog-head' }, h('h2', { id: 'alerts-title' }, 'Get a message when a site goes down'), closeButton(controls)),
-    h('p', {}, 'Site Checker sends each outage to one web address, a webhook. n8n, Make or your own script turns it into a Telegram, Slack or email message.'),
-    h('ol', { class: 'steps' },
-      h('li', {}, 'Create a webhook in n8n or Make and copy its address.'),
-      h('li', {}, 'On the server, put the address into the .env file:', code(setting, controls)),
-      h('li', {}, 'Restart Site Checker there:', code(command, controls))),
-    state.settings?.contact ? h('div', { class: 'offer' },
-      h('div', {}, h('strong', {}, 'Rather not touch the server?'), h('p', {}, `${contactName()} connects Telegram, Slack or email for you.`)),
-      h('div', { class: 'offer-actions' }, h('a', { class: 'button', target: '_blank', rel: 'noopener', href: contactLink('Hello! Please connect Site Checker messages for me. I want them in: ') }, `Ask ${contactName()}`))) : null,
-  ], { label: 'alerts-title' });
 }
