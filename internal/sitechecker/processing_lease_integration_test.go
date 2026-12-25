@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -118,6 +120,10 @@ func TestPostgresExpiredProcessingLease(t *testing.T) {
 				var recoveryErr error
 				recovered, recoveryErr = repo.ClaimDueJobs(ctx, 1, time.Minute, 3)
 				err = <-result
+				if recoveryErr == nil && len(recovered) == 0 {
+					// The late check held the monitor, so recovery left it to the next round.
+					recovered, recoveryErr = repo.ClaimDueJobs(ctx, 1, time.Minute, 3)
+				}
 				if recoveryErr != nil {
 					t.Fatal(recoveryErr)
 				}
@@ -170,6 +176,65 @@ func TestPostgresExpiredProcessingLease(t *testing.T) {
 			}
 			if _, err := repo.AddCheck(ctx, record, nextLease, policy); !errors.Is(err, ErrDuplicateJob) {
 				t.Fatalf("completed job duplicate: %v", err)
+			}
+		})
+	}
+}
+
+// A late check holds the monitor and then needs its job. Recovery must not hold
+// the job while it waits for the monitor, or both wait forever.
+func TestPostgresRecoveryDoesNotWaitForBusyMonitor(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	repo := publicationTestRepository(t, ctx)
+	for name, maxAttempts := range map[string]int{"retry": 3, "last attempt": 1} {
+		t.Run(name, func(t *testing.T) {
+			monitor := publicationTestMonitor(t, ctx, repo, "busy-"+strconv.Itoa(maxAttempts))
+			job, _, err := repo.CreateManualJob(ctx, monitor.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.MarkJobProcessing(ctx, monitor.ID, job.ID, 1, time.Minute); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.pool.Exec(ctx, `UPDATE check_jobs SET lease_expires_at = now() - interval '1 second' WHERE id = $1`, job.ID); err != nil {
+				t.Fatal(err)
+			}
+
+			late, err := repo.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = late.Rollback(ctx) }()
+			if _, err := late.Exec(ctx, `SELECT id FROM monitors WHERE id = $1 FOR UPDATE`, monitor.ID); err != nil {
+				t.Fatal(err)
+			}
+			claimCtx, claimCancel := context.WithTimeout(ctx, 5*time.Second)
+			claimed, err := repo.ClaimDueJobs(claimCtx, 10, time.Minute, maxAttempts)
+			claimCancel()
+			if err != nil || slices.ContainsFunc(claimed, func(claim CheckJobRecord) bool { return claim.ID == job.ID }) {
+				t.Fatalf("claim while the monitor is busy = %+v, error = %v", claimed, err)
+			}
+			if _, err := late.Exec(ctx, `SELECT id FROM check_jobs WHERE id = $1 FOR UPDATE NOWAIT`, job.ID); err != nil {
+				t.Fatalf("recovery kept the job locked: %v", err)
+			}
+			if err := late.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+
+			claimed, err = repo.ClaimDueJobs(ctx, 10, time.Minute, maxAttempts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recovered, err := repo.GetCheckJob(ctx, job.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if maxAttempts == 1 && recovered.Status != checkJobStatusDead {
+				t.Fatalf("job after its last attempt = %+v, want dead", recovered)
+			}
+			if maxAttempts > 1 && !slices.ContainsFunc(claimed, func(claim CheckJobRecord) bool { return claim.ID == job.ID }) {
+				t.Fatalf("next round did not recover the job: %+v", recovered)
 			}
 		})
 	}
