@@ -38,15 +38,15 @@ Serve the panel over HTTPS outside a local network. Behind a reverse proxy, forw
 
 ## Messages
 
-Site Checker writes to a Telegram chat when a site goes down and when it is back:
+Site Checker writes to a Telegram chat when a site goes down and when it is back. Each message has a picture in the colours of the panel with the latest checks, and buttons that open the site and the panel:
 
 > 🔴 **kvitka-shop.example is down**
 > No answer since 03:12, 3 checks in a row.
-> See what happened
 
 > 🟢 **kvitka-shop.example is back up**
 > It was down for 44 minutes, since 03:12.
-> Show the history
+
+Send `/status` to the bot at any time to see how all your sites are doing. The bot answers only in the connected chat.
 
 Open **Incidents → Connect messages** in the panel. It explains how to create a bot, finds the chat ID, and shows the lines for `.env`:
 
@@ -62,7 +62,10 @@ Restart with `docker compose up --build -d`, then press **Send a test message**.
 - The recovery message goes out only if there was a message about the outage, so a short glitch stays silent. Pausing a site also closes its incident silently.
 - Messages about one outage arrive in order. If Telegram does not answer, they wait and retry.
 - If a message cannot be delivered, for example because the bot is blocked, the panel says so and explains what to do.
-- Telegram shows the times in the reader's own time zone. Set `PANEL_URL` to add a link to the panel.
+- Telegram shows the times in the reader's own time zone. Set `PANEL_URL` to add a button that opens the panel.
+- A new bot gets the picture, the description, and the menu of Site Checker. Whatever you have set in @BotFather stays.
+- If a group does not allow pictures, the message arrives as text.
+- Use a bot of its own for Site Checker. If another program reads the messages of the same bot, alerts still arrive, but `/status` does not work.
 
 `ALERT_WEBHOOK_URL` works instead of Telegram or together with it. It receives JSON with `event_type` `incident.failure` or `incident.recovery`, and with `test` for a test message.
 
@@ -88,7 +91,7 @@ The same binary can run as separate roles:
 APP_ROLE=api        browser panel, REST API, OpenAPI, health, readiness, metrics
 APP_ROLE=scheduler  claims due monitors and publishes check jobs
 APP_ROLE=worker     consumes jobs and stores check results
-APP_ROLE=alert-dispatcher  delivers persisted alerts to Telegram and a webhook
+APP_ROLE=alert-dispatcher  delivers persisted alerts to Telegram and a webhook, and answers /status in Telegram
 APP_ROLE=all        local all-in-one mode
 ```
 

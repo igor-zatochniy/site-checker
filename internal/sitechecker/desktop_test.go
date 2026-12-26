@@ -225,7 +225,7 @@ func TestConnectTelegramFromPanel(t *testing.T) {
 
 	apply := func(cfg Config) {
 		handler.service.SetAlertPolicy(NewAlertPolicy(cfg))
-		handler.SetAlertChannels(NewAlertChannels(cfg, client))
+		handler.SetAlertChannels(NewAlertChannels(cfg, client, nil))
 		handler.SetPanelSettings(NewPanelSettings(cfg, "test"))
 	}
 	apply(cfg)

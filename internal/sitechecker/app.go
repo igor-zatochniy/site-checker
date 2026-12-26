@@ -92,9 +92,12 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	service.updateTotalLinks(ctx)
 	api := NewAPIHandlerWithTimeout(service, cfg.APIKey, logger, cfg.DatabaseOperationTimeout)
 	alertClient := &http.Client{Transport: NewSecureTransport(cfg, policy), Timeout: cfg.AlertDeliveryTimeout}
+	telegramBot := NewTelegramBot(logger)
 	applyAlertSettings := func(cfg Config) {
+		channels := NewAlertChannels(cfg, alertClient, service)
 		service.SetAlertPolicy(NewAlertPolicy(cfg))
-		api.SetAlertChannels(NewAlertChannels(cfg, alertClient))
+		api.SetAlertChannels(channels)
+		telegramBot.Use(channels)
 		api.SetPanelSettings(NewPanelSettings(cfg, version))
 	}
 	applyAlertSettings(cfg)
@@ -200,6 +203,11 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 		go func() {
 			defer wg.Done()
 			RunAlertDispatcher(ctx, alertRepo, &api.alerts, cfg, metrics, logger)
+		}()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			telegramBot.Run(ctx)
 		}()
 	}
 	if retentionRepo != nil {

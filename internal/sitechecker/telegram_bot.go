@@ -1,0 +1,357 @@
+package sitechecker
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	telegramPollTime      = 50 * time.Second
+	telegramPollMargin    = 15 * time.Second
+	telegramFirstPause    = 5 * time.Second
+	telegramLongestPause  = time.Minute
+	telegramConflictPause = time.Minute
+	telegramMaxConflicts  = 3
+
+	telegramCommandStatus = "status"
+	telegramCommandHelp   = "help"
+
+	telegramDescription      = "Site Checker looks after your sites around the clock. It writes here when a site goes down and when it is back.\n\n/status shows how your sites are doing right now."
+	telegramShortDescription = "Tells you when a site goes down and when it is back. Works with Site Checker."
+)
+
+type telegramCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+var telegramCommands = []telegramCommand{
+	{Command: telegramCommandStatus, Description: "How your sites are doing now"},
+	{Command: telegramCommandHelp, Description: "What this bot does"},
+}
+
+func telegramWelcomeCard() telegramCard {
+	return telegramCard{
+		banner:  telegramBannerConnected,
+		text:    "✅ <b>Site Checker is connected</b>\nMessages about your sites will arrive in this chat. Send /status at any time to see how they are doing.",
+		buttons: []telegramButton{{Text: "Show my sites", CallbackData: telegramCommandStatus, Style: telegramStyleMain}},
+	}
+}
+
+// TelegramBot gives the bot the look of Site Checker and answers the chat
+// that receives the alerts. Alerts do not depend on it.
+type TelegramBot struct {
+	senders       chan *TelegramSender
+	logger        *slog.Logger
+	firstPause    time.Duration
+	conflictPause time.Duration
+}
+
+func NewTelegramBot(logger *slog.Logger) *TelegramBot {
+	return &TelegramBot{
+		senders:       make(chan *TelegramSender, 1),
+		logger:        logger,
+		firstPause:    telegramFirstPause,
+		conflictPause: telegramConflictPause,
+	}
+}
+
+// Use switches to the Telegram settings of these channels. Calls must not
+// overlap. Only the newest settings matter, so it never waits for Run.
+func (b *TelegramBot) Use(channels AlertChannels) {
+	sender, _ := channels[alertChannelTelegram].(*TelegramSender)
+	select {
+	case <-b.senders:
+	default:
+	}
+	b.senders <- sender
+}
+
+func (b *TelegramBot) Run(ctx context.Context) {
+	var current sync.WaitGroup
+	stop := func() {}
+	for {
+		select {
+		case <-ctx.Done():
+			stop()
+			current.Wait()
+			return
+		case sender := <-b.senders:
+			stop()
+			current.Wait()
+			if sender == nil || sender.monitors == nil {
+				continue
+			}
+			senderCtx, cancel := context.WithCancel(ctx)
+			stop = cancel
+			current.Go(func() { b.serve(senderCtx, sender) })
+		}
+	}
+}
+
+func (b *TelegramBot) serve(ctx context.Context, sender *TelegramSender) {
+	chat := telegramConversation{sender: sender, logger: b.logger}
+	pause, conflicts, reachable := b.firstPause, 0, true
+	for ctx.Err() == nil {
+		err := chat.next(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			if !reachable {
+				b.logger.Info("Telegram bot answers again")
+			}
+			pause, conflicts, reachable = b.firstPause, 0, true
+			continue
+		}
+		var refused *AlertDeliveryError
+		wait := pause
+		switch {
+		case errors.As(err, &refused) && refused.StatusCode == http.StatusConflict:
+			// Finding a chat in the panel interrupts a poll once. If it goes on,
+			// the bot belongs to another program too, and that program wins.
+			if conflicts++; conflicts == telegramMaxConflicts {
+				b.logger.Warn("Another program reads the messages of this Telegram bot, so it does not answer commands here. Alerts still arrive.")
+				return
+			}
+			wait = b.conflictPause
+		case errors.As(err, &refused) && refused.Permanent:
+			b.logger.Warn("Telegram bot does not answer commands", "error", err)
+			return
+		default:
+			if reachable {
+				b.logger.Warn("Telegram bot does not answer for now", "error", err)
+			}
+			reachable = false
+			if refused != nil {
+				wait = max(wait, refused.RetryAfter)
+			}
+			pause = min(pause*2, telegramLongestPause)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+	}
+}
+
+type telegramUser struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+type telegramIncoming struct {
+	Text string `json:"text"`
+	Chat struct {
+		ID       int64  `json:"id"`
+		Type     string `json:"type"`
+		Username string `json:"username"`
+	} `json:"chat"`
+}
+
+type telegramUpdate struct {
+	ID          int64             `json:"update_id"`
+	Message     *telegramIncoming `json:"message"`
+	ChannelPost *telegramIncoming `json:"channel_post"`
+	Callback    *struct {
+		ID      string            `json:"id"`
+		Data    string            `json:"data"`
+		Message *telegramIncoming `json:"message"`
+	} `json:"callback_query"`
+}
+
+type telegramConversation struct {
+	sender *TelegramSender
+	logger *slog.Logger
+	bot    telegramUser
+	offset int64
+	caught bool
+}
+
+// next introduces the bot or waits for the next messages and answers them.
+func (c *telegramConversation) next(ctx context.Context) error {
+	s := c.sender
+	if c.bot.ID == 0 {
+		if err := s.call(ctx, s.token, "getMe", struct{}{}, &c.bot); err != nil {
+			return err
+		}
+		if err := s.dressUp(ctx, c.bot); err != nil && ctx.Err() == nil {
+			c.logger.Warn("Telegram bot did not get the whole look of Site Checker", "error", err)
+		}
+	}
+
+	wait := telegramPollTime
+	if !c.caught {
+		wait = 0
+	}
+	var updates []telegramUpdate
+	// Telegram remembers "allowed_updates" for the next program that asks, so
+	// this one leaves it out: finding a chat needs the other kinds.
+	if err := s.patient(wait).call(ctx, s.token, "getUpdates", map[string]int64{"offset": c.offset, "timeout": int64(wait / time.Second)}, &updates); err != nil {
+		return err
+	}
+	command := ""
+	for _, update := range updates {
+		c.offset = max(c.offset, update.ID+1)
+		command = cmp.Or(c.commandIn(ctx, update), command)
+	}
+	// Three taps on Start need one answer. A Start from before the connection
+	// has had its answer: the first message of Site Checker.
+	if command == telegramCommandHelp && !c.caught {
+		command = ""
+	}
+	c.caught = true
+	if err := c.answer(ctx, command); err != nil && ctx.Err() == nil {
+		c.logger.Warn("Telegram bot did not answer", "command", command, "error", err)
+	}
+	return nil
+}
+
+func (c *telegramConversation) commandIn(ctx context.Context, update telegramUpdate) string {
+	if callback := update.Callback; callback != nil {
+		if callback.Message == nil || !c.isOurs(callback.Message) {
+			return ""
+		}
+		// Without an answer the button keeps its loading mark. A late answer is
+		// refused, which changes nothing.
+		_ = c.sender.call(ctx, c.sender.token, "answerCallbackQuery", map[string]string{"callback_query_id": callback.ID}, nil)
+		if callback.Data == telegramCommandStatus {
+			return telegramCommandStatus
+		}
+		return ""
+	}
+	message := cmp.Or(update.Message, update.ChannelPost)
+	if message == nil || !c.isOurs(message) {
+		return ""
+	}
+	return telegramCommandOf(message.Text, c.bot.Username, message.Chat.Type == "private")
+}
+
+// isOurs keeps the sites private: anyone can find a bot by its name.
+func (c *telegramConversation) isOurs(message *telegramIncoming) bool {
+	if name, isName := strings.CutPrefix(c.sender.chatID, "@"); isName {
+		return strings.EqualFold(name, message.Chat.Username)
+	}
+	return strconv.FormatInt(message.Chat.ID, 10) == c.sender.chatID
+}
+
+// telegramCommandOf reads "/status" and "/status@our_bot". In a private chat
+// any other words get help, in a group they are not for the bot.
+func telegramCommandOf(text, username string, private bool) string {
+	words := strings.Fields(text)
+	if len(words) == 0 {
+		return ""
+	}
+	name, isCommand := strings.CutPrefix(words[0], "/")
+	name, addressee, addressed := strings.Cut(name, "@")
+	if isCommand && addressed && !strings.EqualFold(addressee, username) {
+		return ""
+	}
+	switch strings.ToLower(name) {
+	case telegramCommandStatus:
+		if isCommand || private {
+			return telegramCommandStatus
+		}
+	case telegramCommandHelp, "start":
+		if isCommand || private {
+			return telegramCommandHelp
+		}
+	}
+	if private {
+		return telegramCommandHelp
+	}
+	return ""
+}
+
+func (c *telegramConversation) answer(ctx context.Context, command string) error {
+	switch command {
+	case telegramCommandStatus:
+		card, err := c.sender.statusCard(ctx)
+		if err != nil {
+			return errors.Join(err, c.sender.show(ctx, telegramCard{text: "⚠️ <b>Site Checker cannot read its data now</b>\nTry again in a minute."}))
+		}
+		return c.sender.show(ctx, card)
+	case telegramCommandHelp:
+		return c.sender.show(ctx, telegramWelcomeCard())
+	default:
+		return nil
+	}
+}
+
+// patient returns a client for a request that Telegram holds open.
+func (c *TelegramClient) patient(wait time.Duration) *TelegramClient {
+	httpClient := *c.client
+	httpClient.Timeout = wait + telegramPollMargin
+	return &TelegramClient{baseURL: c.baseURL, userAgent: c.userAgent, client: &httpClient}
+}
+
+// dressUp gives a new bot a picture, a description, and a menu. Whatever the
+// owner has set in @BotFather stays.
+func (s *TelegramSender) dressUp(ctx context.Context, bot telegramUser) error {
+	return errors.Join(s.setPhoto(ctx, bot), s.setTexts(ctx), s.setCommands(ctx))
+}
+
+func (s *TelegramSender) setPhoto(ctx context.Context, bot telegramUser) error {
+	var photos struct {
+		Count int `json:"total_count"`
+	}
+	if err := s.call(ctx, s.token, "getUserProfilePhotos", map[string]int64{"user_id": bot.ID, "limit": 1}, &photos); err != nil {
+		return fmt.Errorf("read the picture of the bot: %w", err)
+	}
+	if photos.Count > 0 {
+		return nil
+	}
+	content, err := telegramPictures.ReadFile("telegram/avatar.jpg")
+	if err != nil {
+		return err
+	}
+	fields := map[string]string{"photo": `{"type":"static","photo":"attach://avatar"}`}
+	if err := s.upload(ctx, s.token, "setMyProfilePhoto", fields, telegramFile{field: "avatar", name: "avatar.jpg", content: content}); err != nil {
+		return fmt.Errorf("set the picture of the bot: %w", err)
+	}
+	return nil
+}
+
+func (s *TelegramSender) setTexts(ctx context.Context) error {
+	var errs []error
+	for _, text := range []struct{ get, set, field, value string }{
+		{"getMyDescription", "setMyDescription", "description", telegramDescription},
+		{"getMyShortDescription", "setMyShortDescription", "short_description", telegramShortDescription},
+	} {
+		var current map[string]string
+		if err := s.call(ctx, s.token, text.get, struct{}{}, &current); err != nil {
+			errs = append(errs, fmt.Errorf("read the description of the bot: %w", err))
+			continue
+		}
+		if current[text.field] != "" {
+			continue
+		}
+		if err := s.call(ctx, s.token, text.set, map[string]string{text.field: text.value}, nil); err != nil {
+			errs = append(errs, fmt.Errorf("set the description of the bot: %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *TelegramSender) setCommands(ctx context.Context) error {
+	var current []telegramCommand
+	if err := s.call(ctx, s.token, "getMyCommands", struct{}{}, &current); err != nil {
+		return fmt.Errorf("read the commands of the bot: %w", err)
+	}
+	if len(current) > 0 {
+		return nil
+	}
+	if err := s.call(ctx, s.token, "setMyCommands", map[string]any{"commands": telegramCommands}, nil); err != nil {
+		return fmt.Errorf("set the commands of the bot: %w", err)
+	}
+	return nil
+}
