@@ -9,7 +9,11 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
+	"mime/multipart"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,11 +25,13 @@ const (
 	telegramAPIBaseURL          = "https://api.telegram.org"
 	maxTelegramResponseBytes    = 4 * 1024 * 1024
 	telegramSameDayTimeDistance = 12 * time.Hour
+	telegramChecksTimeout       = time.Second
 )
 
 var (
 	telegramTokenPattern  = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]{20,}$`)
 	telegramTagPattern    = regexp.MustCompile(`<[^>]*>`)
+	telegramFormatRefusal = regexp.MustCompile(`(?i)can't parse|button|reply markup|url`)
 	telegramChatIDPattern = regexp.MustCompile(`^(-?[0-9]+|@[A-Za-z][A-Za-z0-9_]{3,})$`)
 )
 
@@ -56,11 +62,41 @@ func (c *TelegramClient) call(ctx context.Context, token, method string, input, 
 	if err != nil {
 		return fmt.Errorf("encode Telegram request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+token+"/"+method, bytes.NewReader(body))
+	return c.post(ctx, token, method, "application/json", bytes.NewReader(body), result)
+}
+
+type telegramFile struct {
+	field, name string
+	content     []byte
+}
+
+func (c *TelegramClient) upload(ctx context.Context, token, method string, fields map[string]string, file telegramFile) error {
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		if err := form.WriteField(name, fields[name]); err != nil {
+			return fmt.Errorf("encode Telegram request: %w", err)
+		}
+	}
+	part, err := form.CreateFormFile(file.field, file.name)
+	if err != nil {
+		return fmt.Errorf("encode Telegram request: %w", err)
+	}
+	if _, err := part.Write(file.content); err != nil {
+		return fmt.Errorf("encode Telegram request: %w", err)
+	}
+	if err := form.Close(); err != nil {
+		return fmt.Errorf("encode Telegram request: %w", err)
+	}
+	return c.post(ctx, token, method, form.FormDataContentType(), &body, nil)
+}
+
+func (c *TelegramClient) post(ctx context.Context, token, method, contentType string, body io.Reader, result any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/bot"+token+"/"+method, body)
 	if err != nil {
 		return errors.New("create Telegram request")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", c.userAgent)
 
 	resp, err := c.client.Do(req)
@@ -95,10 +131,32 @@ type TelegramSender struct {
 	token    string
 	chatID   string
 	panelURL string
+	// Monitors gives the pictures their checks. Without it they show only words.
+	monitors *MonitorService
 }
 
 func NewTelegramSender(token, chatID, panelURL string, client *TelegramClient) *TelegramSender {
 	return &TelegramSender{TelegramClient: client, token: token, chatID: chatID, panelURL: panelURL}
+}
+
+// telegramCard is one message: a picture in the colours of the panel, the
+// words, and buttons under them.
+type telegramCard struct {
+	banner  telegramBanner
+	checks  []CheckPoint
+	text    string
+	buttons []telegramButton
+}
+
+type telegramButton struct {
+	Text         string `json:"text"`
+	URL          string `json:"url,omitempty"`
+	CallbackData string `json:"callback_data,omitempty"`
+	Style        string `json:"style,omitempty"`
+}
+
+type telegramKeyboard struct {
+	Rows [][]telegramButton `json:"inline_keyboard"`
 }
 
 type telegramMessage struct {
@@ -106,24 +164,85 @@ type telegramMessage struct {
 	Text               string              `json:"text"`
 	ParseMode          string              `json:"parse_mode,omitempty"`
 	LinkPreviewOptions telegramLinkPreview `json:"link_preview_options"`
+	ReplyMarkup        *telegramKeyboard   `json:"reply_markup,omitempty"`
 }
 
 type telegramLinkPreview struct {
 	IsDisabled bool `json:"is_disabled"`
 }
 
+// Send draws the picture on the first try only. A retry means that something
+// went wrong, and then the words matter more.
 func (s *TelegramSender) Send(ctx context.Context, event AlertOutboxEvent) error {
+	card := telegramAlertCard(event.Payload, s.panelURL)
+	if event.AttemptCount > 1 {
+		card.banner = ""
+	} else if event.MonitorID != "" {
+		card.checks = s.latestChecks(ctx, event.MonitorID)
+	}
+	return s.show(ctx, card)
+}
+
+// latestChecks returns the checks for a picture, oldest first. A message
+// about an outage never waits long for them and never fails without them.
+func (s *TelegramSender) latestChecks(ctx context.Context, monitorID string) []CheckPoint {
+	if s.monitors == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, telegramChecksTimeout)
+	defer cancel()
+	records, _, err := s.monitors.ListChecks(ctx, monitorID, 0, telegramBarCount)
+	if err != nil {
+		return nil
+	}
+	points := checkPoints(records)
+	slices.Reverse(points)
+	return points
+}
+
+func (s *TelegramSender) show(ctx context.Context, card telegramCard) error {
+	if card.banner != "" {
+		err := s.sendPicture(ctx, card)
+		var refused *AlertDeliveryError
+		if !errors.As(err, &refused) || (refused.StatusCode != http.StatusBadRequest && refused.StatusCode != http.StatusRequestEntityTooLarge) {
+			return err
+		}
+		// Some groups do not allow pictures. Words are better than no message.
+	}
+	return s.sendWords(ctx, card)
+}
+
+func (s *TelegramSender) sendPicture(ctx context.Context, card telegramCard) error {
+	picture, err := card.banner.draw(card.checks)
+	if err != nil {
+		return s.sendWords(ctx, card)
+	}
+	fields := map[string]string{"chat_id": s.chatID, "caption": card.text, "parse_mode": "HTML"}
+	if len(card.buttons) > 0 {
+		keyboard, err := json.Marshal(telegramKeyboard{Rows: [][]telegramButton{card.buttons}})
+		if err != nil {
+			return fmt.Errorf("encode Telegram buttons: %w", err)
+		}
+		fields["reply_markup"] = string(keyboard)
+	}
+	return s.upload(ctx, s.token, "sendPhoto", fields, telegramFile{field: "photo", name: "site-checker.png", content: picture})
+}
+
+func (s *TelegramSender) sendWords(ctx context.Context, card telegramCard) error {
 	message := telegramMessage{
 		ChatID:             s.chatID,
-		Text:               telegramText(event.Payload, s.panelURL),
+		Text:               card.text,
 		ParseMode:          "HTML",
 		LinkPreviewOptions: telegramLinkPreview{IsDisabled: true},
 	}
+	if len(card.buttons) > 0 {
+		message.ReplyMarkup = &telegramKeyboard{Rows: [][]telegramButton{card.buttons}}
+	}
 	err := s.call(ctx, s.token, "sendMessage", message, nil)
 	var refused *AlertDeliveryError
-	if errors.As(err, &refused) && strings.Contains(refused.Reason, "can't parse entities") {
+	if errors.As(err, &refused) && refused.StatusCode == http.StatusBadRequest && telegramFormatRefusal.MatchString(refused.Reason) {
 		// Plain words are better than no message at all.
-		message.Text, message.ParseMode = html.UnescapeString(telegramTagPattern.ReplaceAllString(message.Text, "")), ""
+		message.Text, message.ParseMode, message.ReplyMarkup = html.UnescapeString(telegramTagPattern.ReplaceAllString(message.Text, "")), "", nil
 		return s.call(ctx, s.token, "sendMessage", message, nil)
 	}
 	return err
@@ -185,40 +304,72 @@ func telegramErrorReason(answer telegramResponse) string {
 	return answer.Description
 }
 
-// telegramText writes the message a person reads on a phone, often at night:
-// what happened first, then since when and why.
-func telegramText(payload AlertPayload, panelURL string) string {
+const telegramStyleMain = "primary"
+
+// telegramAlertCard writes the message a person reads on a phone, often at
+// night: what happened first, then since when and why.
+func telegramAlertCard(payload AlertPayload, panelURL string) telegramCard {
 	name := html.EscapeString(siteName(payload.URL))
-	var lines []string
+	var card telegramCard
 	link := ""
 	switch payload.EventType {
 	case alertEventTest:
-		return "✅ <b>Site Checker is connected</b>\nMessages about your sites will arrive in this chat."
+		return telegramWelcomeCard()
 	case alertEventIncidentRecovery:
 		link = "Show the history"
-		lines = []string{
-			fmt.Sprintf("🟢 <b>%s is back up</b>", name),
-			fmt.Sprintf("It was down for %s, since %s.", spokenDuration(payload.ResolvedAt.Sub(payload.StartedAt)), telegramTime(payload.StartedAt, payload.ResolvedAt)),
-		}
+		card.banner = telegramBannerUp
+		card.text = fmt.Sprintf("🟢 <b>%s is back up</b>\nIt was down for %s, since %s.",
+			name, spokenDuration(payload.ResolvedAt.Sub(payload.StartedAt)), telegramTime(payload.StartedAt, payload.ResolvedAt))
 	default:
 		link = "See what happened"
+		card.banner = telegramBannerDown
 		state := "is down"
 		if payload.AlertNumber > 1 {
-			state = "is still down"
+			card.banner, state = telegramBannerStillDown, "is still down"
 		}
-		checks := "1 failed check"
-		if payload.ConsecutiveFailures != 1 {
-			checks = fmt.Sprintf("%d checks in a row", payload.ConsecutiveFailures)
-		}
-		lines = []string{
-			fmt.Sprintf("🔴 <b>%s %s</b>", name, state),
-			fmt.Sprintf("%s since %s, %s.", failureReason(payload.Error, payload.StatusCode), telegramTime(payload.StartedAt, payload.CheckedAt), checks),
-		}
+		card.text = fmt.Sprintf("🔴 <b>%s %s</b>\n%s since %s, %s.",
+			name, state, failureReason(payload.Error, payload.StatusCode), telegramTime(payload.StartedAt, payload.CheckedAt), checksInARow(payload.ConsecutiveFailures))
 	}
 	if panelURL != "" {
-		lines = append(lines, fmt.Sprintf(`<a href="%s/sites/%s">%s</a>`, html.EscapeString(panelURL), html.EscapeString(payload.MonitorID), link))
+		card.addLink(link, panelURL+"/sites/"+url.PathEscape(payload.MonitorID))
 	}
-	return strings.Join(lines, "\n")
+	if isPublicAddress(payload.URL) {
+		card.addLink("Open the site", payload.URL)
+	}
+	return card
+}
+
+// addLink makes a button. Telegram refuses buttons that lead into a private
+// network, so such an address becomes a link in the text.
+func (c *telegramCard) addLink(text, address string) {
+	if !isPublicAddress(address) {
+		c.text += fmt.Sprintf("\n<a href=\"%s\">%s</a>", html.EscapeString(address), text)
+		return
+	}
+	button := telegramButton{Text: text, URL: address}
+	if len(c.buttons) == 0 {
+		button.Style = telegramStyleMain
+	}
+	c.buttons = append(c.buttons, button)
+}
+
+func isPublicAddress(address string) bool {
+	parsed, err := url.Parse(address)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return false
+	}
+	host := parsed.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.IsGlobalUnicast() && !ip.IsPrivate()
+	}
+	return strings.Contains(strings.Trim(host, "."), ".")
+}
+
+func checksInARow(count int) string {
+	if count == 1 {
+		return "1 failed check"
+	}
+	return fmt.Sprintf("%d checks in a row", count)
 }
 
 // telegramTime lets Telegram show the time in the reader's own time zone. Old

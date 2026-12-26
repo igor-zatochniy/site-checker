@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,53 +31,97 @@ func newTestTelegramSender(t *testing.T, handler http.HandlerFunc) *TelegramSend
 	return NewTelegramSender(testTelegramToken, "-1001234567890", "https://status.example.com", client)
 }
 
-func TestTelegramSenderSendsMessage(t *testing.T) {
+func TestTelegramSenderSendsPicture(t *testing.T) {
 	var (
-		path    string
-		message telegramMessage
+		path string
+		form *multipart.Form
 	)
 	sender := newTestTelegramSender(t, func(w http.ResponseWriter, r *http.Request) {
 		path = r.URL.Path
-		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			t.Error(err)
 		}
+		form = r.MultipartForm
 		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
 	})
 	if err := sender.Send(t.Context(), AlertOutboxEvent{Payload: AlertPayload{EventType: alertEventTest}}); err != nil {
 		t.Fatal(err)
 	}
-	if path != "/bot"+testTelegramToken+"/sendMessage" {
+	if path != "/bot"+testTelegramToken+"/sendPhoto" {
 		t.Fatalf("path = %q", path)
 	}
-	if message.ChatID != "-1001234567890" || message.ParseMode != "HTML" || !message.LinkPreviewOptions.IsDisabled || message.Text == "" {
-		t.Fatalf("message = %+v", message)
+	value := func(name string) string { return strings.Join(form.Value[name], "|") }
+	if value("chat_id") != "-1001234567890" || value("parse_mode") != "HTML" || !strings.Contains(value("caption"), "Site Checker is connected") {
+		t.Fatalf("form = %+v", form.Value)
 	}
-}
-
-func TestTelegramSenderFallsBackToPlainText(t *testing.T) {
-	var texts []string
-	sender := newTestTelegramSender(t, func(w http.ResponseWriter, r *http.Request) {
-		var message telegramMessage
-		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
-			t.Error(err)
-		}
-		texts = append(texts, message.Text)
-		if message.ParseMode != "" {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = io.WriteString(w, `{"ok":false,"description":"Bad Request: can't parse entities: Unsupported start tag"}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
-	})
-	err := sender.Send(t.Context(), AlertOutboxEvent{Payload: AlertPayload{
-		EventType: alertEventIncidentFailure, URL: "https://example.com/?a=1&b=2", StatusCode: 503, ConsecutiveFailures: 3,
-		StartedAt: time.Date(2026, time.December, 25, 7, 41, 0, 0, time.UTC),
-	}})
+	if want := `{"inline_keyboard":[[{"text":"Show my sites","callback_data":"status","style":"primary"}]]}`; value("reply_markup") != want {
+		t.Fatalf("buttons = %s, want %s", value("reply_markup"), want)
+	}
+	photo, err := form.File["photo"][0].Open()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "🔴 example.com/?a=1&b=2 is down\nStatus 503 since 07:41 UTC, 3 checks in a row.\nSee what happened"; len(texts) != 2 || texts[1] != want {
-		t.Fatalf("texts = %q, want the second to be %q", texts, want)
+	defer photo.Close()
+	if picture, err := png.DecodeConfig(photo); err != nil || picture.Width != 1280 || picture.Height != 560 {
+		t.Fatalf("picture = %dx%d, error = %v", picture.Width, picture.Height, err)
+	}
+}
+
+func TestTelegramSenderPrefersWordsToSilence(t *testing.T) {
+	event := AlertOutboxEvent{AttemptCount: 1, Payload: AlertPayload{
+		EventType: alertEventIncidentFailure, MonitorID: "mon_1", URL: "https://example.com/?a=1&b=2", StatusCode: 503, ConsecutiveFailures: 3,
+		StartedAt: time.Date(2026, time.December, 25, 7, 41, 0, 0, time.UTC),
+	}}
+	const plain = "🔴 example.com/?a=1&b=2 is down\nStatus 503 since 07:41 UTC, 3 checks in a row."
+	for name, test := range map[string]struct {
+		attempt   int
+		refusals  map[string]string
+		want      []string
+		formatted bool
+	}{
+		"no pictures in this group": {1, map[string]string{"sendPhoto": "Bad Request: not enough rights to send photos to the chat"}, []string{"sendPhoto", "sendMessage"}, true},
+		"a second try":              {2, nil, []string{"sendMessage"}, true},
+		"unknown formatting": {1, map[string]string{"sendPhoto": "Bad Request: can't parse entities", "HTML": "Bad Request: can't parse entities"},
+			[]string{"sendPhoto", "sendMessage", "sendMessage"}, false},
+		"a refused button": {2, map[string]string{"HTML": "Bad Request: inline keyboard button URL is invalid"}, []string{"sendMessage", "sendMessage"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var (
+				methods []string
+				last    telegramMessage
+			)
+			sender := newTestTelegramSender(t, func(w http.ResponseWriter, r *http.Request) {
+				method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+				methods = append(methods, method)
+				refusal := test.refusals[method]
+				if method == "sendMessage" {
+					last = telegramMessage{}
+					if err := json.NewDecoder(r.Body).Decode(&last); err != nil {
+						t.Error(err)
+					}
+					refusal = test.refusals[last.ParseMode]
+				}
+				if refusal != "" {
+					w.WriteHeader(http.StatusBadRequest)
+					_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "description": refusal})
+					return
+				}
+				_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
+			})
+			event.AttemptCount = test.attempt
+			if err := sender.Send(t.Context(), event); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(methods, test.want) {
+				t.Fatalf("methods = %q, want %q", methods, test.want)
+			}
+			if test.formatted && (last.ParseMode != "HTML" || last.ReplyMarkup == nil || !last.LinkPreviewOptions.IsDisabled) {
+				t.Fatalf("message = %+v", last)
+			}
+			if !test.formatted && (last.Text != plain || last.ParseMode != "" || last.ReplyMarkup != nil) {
+				t.Fatalf("message = %+v, want the text %q", last, plain)
+			}
+		})
 	}
 }
 
@@ -121,38 +169,69 @@ func TestTelegramSenderDoesNotLeakToken(t *testing.T) {
 	}
 }
 
-func TestTelegramText(t *testing.T) {
+func TestTelegramAlertCard(t *testing.T) {
 	start := time.Date(2026, time.December, 25, 7, 41, 0, 0, time.UTC)
 	failure := AlertPayload{
 		EventType: alertEventIncidentFailure, MonitorID: "mon_1", URL: "https://kvitka-shop.example/?a=1&b=<2>",
 		Error: "context deadline exceeded", ConsecutiveFailures: 3, AlertNumber: 1, StartedAt: start, CheckedAt: start.Add(2 * time.Minute),
 	}
 	repeated := failure
-	repeated.AlertNumber, repeated.ConsecutiveFailures, repeated.StatusCode = 2, 13, 503
+	repeated.AlertNumber, repeated.ConsecutiveFailures, repeated.StatusCode, repeated.URL = 2, 13, 503, "http://192.168.1.20/"
 	recovery := AlertPayload{
 		EventType: alertEventIncidentRecovery, MonitorID: "mon_1", URL: "https://kvitka-shop.example/", StatusCode: 200,
 		StartedAt: start, ResolvedAt: start.Add(44 * time.Minute),
 	}
 	long := recovery
 	long.ResolvedAt = start.Add(26*time.Hour + 5*time.Minute)
+	site := telegramButton{Text: "Open the site", URL: "https://kvitka-shop.example/", Style: telegramStyleMain}
 
 	for name, test := range map[string]struct {
 		payload  AlertPayload
 		panelURL string
-		want     string
+		want     telegramCard
 	}{
-		"first failure": {failure, "https://status.example.com", "🔴 <b>kvitka-shop.example/?a=1&amp;b=&lt;2&gt; is down</b>\n" +
-			`No answer since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 3 checks in a row.` + "\n" +
-			`<a href="https://status.example.com/sites/mon_1">See what happened</a>`},
-		"repeated failure": {repeated, "", "🔴 <b>kvitka-shop.example/?a=1&amp;b=&lt;2&gt; is still down</b>\n" +
-			`Status 503 since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 13 checks in a row.`},
-		"recovery": {recovery, "", "🟢 <b>kvitka-shop.example is back up</b>\n" +
-			`It was down for 44 minutes, since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>.`},
-		"long recovery": {long, "", "🟢 <b>kvitka-shop.example is back up</b>\n" +
-			`It was down for 26 h 5 min, since <tg-time unix="1798184460" format="Dt">25 December, 07:41 UTC</tg-time>.`},
+		"first failure": {failure, "https://status.example.com", telegramCard{
+			banner: telegramBannerDown,
+			text: "🔴 <b>kvitka-shop.example/?a=1&amp;b=&lt;2&gt; is down</b>\n" +
+				`No answer since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 3 checks in a row.`,
+			buttons: []telegramButton{
+				{Text: "See what happened", URL: "https://status.example.com/sites/mon_1", Style: telegramStyleMain},
+				{Text: "Open the site", URL: "https://kvitka-shop.example/?a=1&b=<2>"},
+			},
+		}},
+		"repeated failure in a private network": {repeated, "http://localhost:8080", telegramCard{
+			banner: telegramBannerStillDown,
+			text: "🔴 <b>192.168.1.20 is still down</b>\n" +
+				`Status 503 since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 13 checks in a row.` + "\n" +
+				`<a href="http://localhost:8080/sites/mon_1">See what happened</a>`,
+		}},
+		"recovery": {recovery, "", telegramCard{
+			banner: telegramBannerUp,
+			text: "🟢 <b>kvitka-shop.example is back up</b>\n" +
+				`It was down for 44 minutes, since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>.`,
+			buttons: []telegramButton{site},
+		}},
+		"long recovery": {long, "", telegramCard{
+			banner: telegramBannerUp,
+			text: "🟢 <b>kvitka-shop.example is back up</b>\n" +
+				`It was down for 26 h 5 min, since <tg-time unix="1798184460" format="Dt">25 December, 07:41 UTC</tg-time>.`,
+			buttons: []telegramButton{site},
+		}},
 	} {
-		if got := telegramText(test.payload, test.panelURL); got != test.want {
-			t.Errorf("%s:\n got %q\nwant %q", name, got, test.want)
+		if got := telegramAlertCard(test.payload, test.panelURL); !reflect.DeepEqual(got, test.want) {
+			t.Errorf("%s:\n got %+v\nwant %+v", name, got, test.want)
+		}
+	}
+}
+
+func TestIsPublicAddress(t *testing.T) {
+	for address, want := range map[string]bool{
+		"https://example.com/a?b=c": true, "http://8.8.8.8:8080": true, "https://[2606:4700::1111]/": true,
+		"http://localhost:8080": false, "http://127.0.0.1": false, "http://10.0.0.5": false, "http://shop": false, "http://[::1]:80": false,
+		"ftp://example.com": false, "": false, "tg://user?id=1": false,
+	} {
+		if got := isPublicAddress(address); got != want {
+			t.Errorf("isPublicAddress(%q) = %t, want %t", address, got, want)
 		}
 	}
 }

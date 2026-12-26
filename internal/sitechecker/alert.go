@@ -110,13 +110,16 @@ type AlertDeliverer interface {
 // AlertChannels sends each event to the channel that it was created for.
 type AlertChannels map[string]AlertDeliverer
 
-func NewAlertChannels(cfg Config, client *http.Client) AlertChannels {
+// NewAlertChannels takes the monitors for the pictures in Telegram. They can be nil.
+func NewAlertChannels(cfg Config, client *http.Client, monitors *MonitorService) AlertChannels {
 	channels := make(AlertChannels)
 	if cfg.AlertWebhookURL != "" {
 		channels[alertChannelWebhook] = NewAlertSender(cfg.AlertWebhookURL, cfg.UserAgent, client)
 	}
 	if cfg.TelegramBotToken != "" {
-		channels[alertChannelTelegram] = NewTelegramSender(cfg.TelegramBotToken, cfg.TelegramChatID, cfg.PanelURL, NewTelegramClient(cfg.UserAgent, client))
+		sender := NewTelegramSender(cfg.TelegramBotToken, cfg.TelegramChatID, cfg.PanelURL, NewTelegramClient(cfg.UserAgent, client))
+		sender.monitors = monitors
+		channels[alertChannelTelegram] = sender
 	}
 	return channels
 }
