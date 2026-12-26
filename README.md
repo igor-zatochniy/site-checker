@@ -6,6 +6,23 @@ Site Checker is a website monitoring platform written in Go. It comes with a bro
 
 ![The panel: one site is down, the rest are up](docs/panel.png)
 
+## Windows
+
+Site Checker also runs on an ordinary computer, without a server, a database, or Docker:
+
+1. Download `site-checker-v…-windows.exe` from the [latest release](https://github.com/igor-zatochniy/site-checker/releases/latest).
+2. Start it. The panel opens in the browser, and a small window with its address stays open.
+3. Paste your sites. To get messages in Telegram, press **Connect**: the panel finds your chat and sends the first message.
+
+The program is not signed yet, so Windows may show "Windows protected your PC". Press **More info**, then **Run anyway**. The checksum of the file is on the release page.
+
+- Sites are checked while the window is open and the computer is awake. For round-the-clock checks, use the server version below.
+- When the computer itself has no internet, the panel says so, and no site counts as down. To find out, the program tries to connect to Cloudflare, Google, and Microsoft when a site does not answer.
+- Sites, settings, and 31 days of history are in `%AppData%\Site Checker`. Copy this folder to move them to another computer. It contains the token of your Telegram bot, so do not share it.
+- The panel is open only to this computer, so it needs no password.
+
+To build it yourself: `GOOS=windows go build -o site-checker.exe ./cmd/site-checker-desktop`. The same program runs on macOS and Linux.
+
 ## Panel
 
 Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
@@ -78,11 +95,11 @@ APP_ROLE=all        local all-in-one mode
 Storage and queue backends are configurable:
 
 ```text
-STORAGE_TYPE=memory|postgres
+STORAGE_TYPE=memory|file|postgres
 QUEUE_TYPE=memory|rabbitmq
 ```
 
-Without `DATABASE_URL` or `RABBITMQ_URL`, the `all` role can use in-memory backends only in `local`, `development`, or `demo` environments. Production requires PostgreSQL, while split scheduler and worker roles additionally require RabbitMQ.
+`file` keeps everything in the folder from `DATA_DIR` and serves one process; the Windows app uses it. Without `DATABASE_URL` or `RABBITMQ_URL`, the `all` role can use file and in-memory backends only in `local`, `development`, or `demo` environments. Production requires PostgreSQL, while split scheduler and worker roles additionally require RabbitMQ.
 
 ```mermaid
 flowchart LR
@@ -104,6 +121,7 @@ flowchart LR
 ## Source layout
 
 - `main.go` is the thin binary entrypoint and build metadata target.
+- `cmd/site-checker-desktop/` is the entrypoint of the Windows app.
 - `internal/sitechecker/` contains the application runtime, domain model, storage, queue, HTTP API, observability, and tests.
 - `internal/sitechecker/panel/` contains the browser panel: plain JavaScript modules and CSS without a build step or dependencies. The fonts are Geologica and Onest under the SIL Open Font License.
 - `api/openapi.yaml` is the public API contract; the runtime embeds a synchronized copy under `internal/sitechecker/api/`.
@@ -413,7 +431,8 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | --- | --- | --- |
 | `APP_ENV` | `production` | Strict runtime environment: `production`, `local`, `development`, or `demo`. Unknown values fail startup; `demo` enables built-in demo seed links. |
 | `APP_ROLE` | `all` | Runtime role: `all`, `api`, `scheduler`, `worker`, or `alert-dispatcher`. |
-| `STORAGE_TYPE` | `memory` or `postgres` when `DATABASE_URL` is set | Storage backend. Production and split `api`/`scheduler`/`worker` roles require PostgreSQL. |
+| `STORAGE_TYPE` | `memory` or `postgres` when `DATABASE_URL` is set | Storage backend: `memory`, `file`, or `postgres`. Production and split `api`/`scheduler`/`worker` roles require PostgreSQL. |
+| `DATA_DIR` | empty | Folder for `STORAGE_TYPE=file`. |
 | `DATABASE_URL` | empty | PostgreSQL connection string. Required for `STORAGE_TYPE=postgres`. |
 | `DATABASE_OPERATION_TIMEOUT` | `15s` | Upper bound for each PostgreSQL runtime operation and API request business logic. The HTTP response write timeout is always configured with an additional safety margin. |
 | `DATABASE_MIGRATION_TIMEOUT` | `2m` | Upper bound for PostgreSQL pool initialization and startup migrations. |
@@ -447,9 +466,9 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `ALLOWED_PORTS` | `80,443` | Allowed outbound destination ports. |
 | `ALLOW_PRIVATE_NETWORKS` | `false` | Allows private, loopback IP, and link-local addresses when explicitly enabled; `localhost` hostnames remain blocked. Kubernetes also requires an explicit trusted-CIDR egress overlay. |
 | `ALLOW_PROXY_ENV` | `false` | Uses proxy settings from the environment only in the explicit `ALLOW_PRIVATE_NETWORKS=true` trust mode; proxy-side DNS resolution is outside the local SSRF boundary. |
-| `TELEGRAM_BOT_TOKEN` | empty | Token of the Telegram bot that sends alerts. Requires `TELEGRAM_CHAT_ID` and PostgreSQL. Set it for the `worker`, `alert-dispatcher`, and `api` roles. |
+| `TELEGRAM_BOT_TOKEN` | empty | Token of the Telegram bot that sends alerts. Requires `TELEGRAM_CHAT_ID` and PostgreSQL or file storage. Set it for the `worker`, `alert-dispatcher`, and `api` roles. |
 | `TELEGRAM_CHAT_ID` | empty | Chat, group, or public channel (`@name`) that receives alerts. |
-| `ALERT_WEBHOOK_URL` | empty | Webhook URL that receives alerts as JSON. Requires PostgreSQL. `APP_ROLE=alert-dispatcher` needs this setting, Telegram, or both. The `api` role uses the channels to show whether messages are connected and to send a test. |
+| `ALERT_WEBHOOK_URL` | empty | Webhook URL that receives alerts as JSON. Requires PostgreSQL or file storage. `APP_ROLE=alert-dispatcher` needs this setting, Telegram, or both. The `api` role uses the channels to show whether messages are connected and to send a test. |
 | `PANEL_URL` | empty | Public address of the panel, such as `https://status.example.com`, for links in Telegram messages. |
 | `ALERT_FAILURE_THRESHOLD` | `3` | Consecutive incident failures before creating an outbox event. |
 | `ALERT_COOLDOWN` | `10m` | Database-enforced minimum time between alert events for one incident. |

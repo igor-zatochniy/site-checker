@@ -385,6 +385,10 @@ func (r *PostgresMonitorRepository) ClaimDueJobs(ctx context.Context, limit int,
 	}
 	leaseExpiresAt := now.Add(leaseTimeout)
 
+	recovering, err := lockMonitorsToRecover(ctx, tx, now, maxAttempts)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := tx.Exec(ctx, `
 		WITH exhausted AS (
 			UPDATE check_jobs
@@ -398,7 +402,8 @@ func (r *PostgresMonitorRepository) ClaimDueJobs(ctx context.Context, limit int,
 					ELSE 'maximum processing attempts reached'
 				END,
 				updated_at = $1::timestamptz
-			WHERE attempt >= $2
+			WHERE monitor_id = ANY($3)
+				AND attempt >= $2
 				AND (
 					(status = 'processing' AND lease_expires_at <= $1::timestamptz)
 					OR (status = 'failed' AND available_at <= $1::timestamptz)
@@ -412,7 +417,7 @@ func (r *PostgresMonitorRepository) ClaimDueJobs(ctx context.Context, limit int,
 		FROM exhausted
 		WHERE monitor.id = exhausted.monitor_id
 			AND exhausted.kind = 'scheduled'
-	`, now, maxAttempts); err != nil {
+	`, now, maxAttempts, recovering); err != nil {
 		return nil, err
 	}
 
@@ -425,10 +430,11 @@ func (r *PostgresMonitorRepository) ClaimDueJobs(ctx context.Context, limit int,
 			lease_token = NULL,
 			last_error = 'processing lease expired',
 			updated_at = $1::timestamptz
-		WHERE status = 'processing'
+		WHERE monitor_id = ANY($3)
+			AND status = 'processing'
 			AND lease_expires_at <= $1::timestamptz
 			AND attempt < $2
-	`, now, maxAttempts); err != nil {
+	`, now, maxAttempts, recovering); err != nil {
 		return nil, err
 	}
 
@@ -527,6 +533,30 @@ func (r *PostgresMonitorRepository) ClaimDueJobs(ctx context.Context, limit int,
 		return nil, err
 	}
 	return jobs, nil
+}
+
+// lockMonitorsToRecover finds the monitors whose jobs were abandoned. Every
+// other operation locks a monitor before its job, so recovery does the same: in
+// the opposite order it would wait for a check that is waiting for it. A
+// monitor that is busy right now is left to the next round.
+func lockMonitorsToRecover(ctx context.Context, tx pgx.Tx, now time.Time, maxAttempts int) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id
+		FROM monitors
+		WHERE id IN (
+			SELECT monitor_id
+			FROM check_jobs
+			WHERE (status = 'processing' AND lease_expires_at <= $1::timestamptz)
+				OR (status = 'failed' AND attempt >= $2 AND available_at <= $1::timestamptz)
+				OR (status = 'scheduled' AND attempt >= $2 AND lease_expires_at <= $1::timestamptz)
+		)
+		ORDER BY id
+		FOR NO KEY UPDATE SKIP LOCKED
+	`, now, maxAttempts)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (r *PostgresMonitorRepository) GetCheckJob(ctx context.Context, jobID string) (CheckJobRecord, error) {

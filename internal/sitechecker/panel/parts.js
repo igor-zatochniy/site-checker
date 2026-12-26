@@ -1,5 +1,5 @@
 import { h, patch } from './dom.js';
-import { memory, state, changed } from './store.js';
+import { memory, state, changed, onDesktop } from './store.js';
 
 export const logo = () => h('svg', { width: 26, height: 22, viewBox: '0 0 30 26', 'aria-hidden': 'true', class: 'logo' },
   h('rect', { x: 0, y: 12, width: 5, height: 14 }),
@@ -47,13 +47,20 @@ export function shell(section, content, { banner = null } = {}) {
         link('/incidents', 'Incidents', open ? h('span', { class: 'badge' }, String(open), hidden(' open')) : null),
         link('/report', 'Report')),
       h('div', { id: 'top-actions', class: 'top-actions' }, topAction()))),
-    state.unreachable ? h('div', { class: 'notice', role: 'alert' }, h('div', { class: 'wrap' },
-      state.overviewAt ? 'The server does not answer. You see the last known state; the page keeps trying.' : 'The server does not answer. The page keeps trying.')) : notice(),
+    state.unreachable ? unreachable(banner) : notice(),
     h('main', { id: 'content', tabindex: '-1' }, banner, h('div', { class: 'wrap main' }, content)),
     h('footer', { class: 'wrap foot' },
       h('span', {}, `Site Checker ${state.settings?.version || ''}`.trim()),
       state.settings?.contact ? h('a', { href: contactLink('Hello! I use Site Checker and have a question: '), target: '_blank', rel: 'noopener' }, `Help from ${contactName()}`) : null,
       state.authRequired ? h('button', { type: 'button', class: 'link', onClick: () => leave() }, 'Sign out') : null));
+}
+
+// The banner of the first page says the same on a person's own computer.
+function unreachable(banner) {
+  if (onDesktop() && banner) return null;
+  const text = onDesktop() ? 'Site Checker is closed, so nobody checks your sites. Start it again, and this page goes on by itself.'
+    : `The server does not answer. ${state.overviewAt ? 'You see the last known state; the page' : 'The page'} keeps trying.`;
+  return h('div', { class: 'notice', role: 'alert' }, h('div', { class: 'wrap' }, text));
 }
 
 let topAction = () => null;

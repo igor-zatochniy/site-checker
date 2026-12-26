@@ -317,6 +317,75 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/TestAlertResponse"
+  /api/v1/alerts/telegram:
+    put:
+      tags: [Overview]
+      summary: Connect a Telegram chat
+      description: >-
+        Sends a first message and saves the settings only if it arrives. Works with
+        `STORAGE_TYPE=file`; other installations set the bot in the environment.
+      operationId: connectTelegram
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, chat_id]
+              properties:
+                token:
+                  type: string
+                chat_id:
+                  type: string
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation sets alert channels in its environment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The token or the chat ID is malformed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Telegram did not accept the first message
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings with Telegram connected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
+    delete:
+      tags: [Overview]
+      summary: Disconnect Telegram and delete its token
+      operationId: disconnectTelegram
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation sets alert channels in its environment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings without Telegram
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
   /api/v1/alerts/telegram/chats:
     post:
       tags: [Overview]
@@ -805,6 +874,9 @@ components:
           description: Number of days that `stats` covers.
         alert_trouble:
           $ref: "#/components/schemas/AlertTrouble"
+        offline:
+          type: boolean
+          description: Present and true while the computer that runs the desktop app has no internet.
     AlertTrouble:
       type: object
       description: >-
@@ -853,13 +925,16 @@ components:
             $ref: "#/components/schemas/MonitorReport"
     PanelSettings:
       type: object
-      required: [version, alerts]
+      required: [desktop, version, alerts]
       properties:
+        desktop:
+          type: boolean
+          description: True when the program runs as the app on a person's own computer.
         version:
           type: string
         alerts:
           type: object
-          required: [enabled, channels, failure_threshold, cooldown_seconds]
+          required: [enabled, channels, editable, failure_threshold, cooldown_seconds]
           properties:
             enabled:
               type: boolean
@@ -868,6 +943,9 @@ components:
               items:
                 type: string
                 enum: [telegram, webhook]
+            editable:
+              type: boolean
+              description: Whether Telegram can be connected through the API.
             failure_threshold:
               type: integer
             cooldown_seconds:

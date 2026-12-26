@@ -99,10 +99,11 @@ type AlertTroubleRepository interface {
 
 func (h *APIHandler) alertTrouble(ctx context.Context) (*AlertTrouble, error) {
 	repo, ok := h.service.repo.(AlertTroubleRepository)
-	if !ok || len(h.alerts) == 0 {
+	channels := h.alerts.Get()
+	if !ok || len(channels) == 0 {
 		return nil, nil
 	}
-	return repo.AlertTrouble(ctx, slices.Collect(maps.Keys(h.alerts)))
+	return repo.AlertTrouble(ctx, slices.Collect(maps.Keys(channels)))
 }
 
 func (s *MonitorService) overviewRepository() (OverviewRepository, error) {
@@ -148,6 +149,9 @@ func (h *APIHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	if trouble != nil {
 		response["alert_trouble"] = trouble
+	}
+	if h.service.Offline() {
+		response["offline"] = true
 	}
 	writeJSON(w, http.StatusOK, response)
 }

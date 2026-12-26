@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -51,6 +52,16 @@ type AlertPolicy struct {
 	Channels         []string
 	FailureThreshold int
 	Cooldown         time.Duration
+}
+
+func NewAlertPolicy(cfg Config) AlertPolicy {
+	channels := cfg.AlertChannels()
+	return AlertPolicy{
+		Enabled:          len(channels) > 0,
+		Channels:         channels,
+		FailureThreshold: cfg.AlertFailureThreshold,
+		Cooldown:         cfg.AlertCooldown,
+	}
 }
 
 func (p AlertPolicy) channels() []string {
@@ -116,6 +127,26 @@ func (c AlertChannels) Send(ctx context.Context, event AlertOutboxEvent) error {
 		return &UnknownAlertChannelError{Channel: event.Channel}
 	}
 	return channel.Send(ctx, event)
+}
+
+// LiveAlertChannels are channels that can change while the program runs.
+type LiveAlertChannels struct {
+	current atomic.Pointer[AlertChannels]
+}
+
+func (l *LiveAlertChannels) Set(channels AlertChannels) {
+	l.current.Store(&channels)
+}
+
+func (l *LiveAlertChannels) Get() AlertChannels {
+	if channels := l.current.Load(); channels != nil {
+		return *channels
+	}
+	return nil
+}
+
+func (l *LiveAlertChannels) Send(ctx context.Context, event AlertOutboxEvent) error {
+	return l.Get().Send(ctx, event)
 }
 
 // UnknownAlertChannelError means that an event waits for a channel that this

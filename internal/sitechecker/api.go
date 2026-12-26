@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,8 +27,9 @@ type APIHandler struct {
 	requestTimeout time.Duration
 	sessions       *sessionSigner
 	crossOrigin    *http.CrossOriginProtection
-	panel          PanelSettings
-	alerts         AlertChannels
+	panel          atomic.Pointer[PanelSettings]
+	alerts         LiveAlertChannels
+	alertSettings  *AlertSettings
 	telegram       *TelegramClient
 }
 
@@ -54,13 +56,18 @@ func NewAPIHandlerWithTimeout(service *MonitorService, apiKey string, logger *sl
 
 // SetPanelSettings provides the non-secret settings that the panel displays.
 func (h *APIHandler) SetPanelSettings(settings PanelSettings) {
-	h.panel = settings
+	h.panel.Store(&settings)
 }
 
 // SetAlertChannels lets the API send a test message through the same channels
 // that real alerts use.
 func (h *APIHandler) SetAlertChannels(channels AlertChannels) {
-	h.alerts = channels
+	h.alerts.Set(channels)
+}
+
+// SetAlertSettings lets the panel connect and disconnect Telegram.
+func (h *APIHandler) SetAlertSettings(settings *AlertSettings) {
+	h.alertSettings = settings
 }
 
 // SetTelegramClient lets the panel find the chat ID for a new bot.
@@ -84,6 +91,8 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/report", h.requireAPIKey(h.withRequestTimeout(h.getReport)))
 	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))
 	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
+	mux.HandleFunc("PUT /api/v1/alerts/telegram", h.requireAPIKey(h.connectTelegram))
+	mux.HandleFunc("DELETE /api/v1/alerts/telegram", h.requireAPIKey(h.disconnectTelegram))
 	mux.HandleFunc("POST /api/v1/alerts/telegram/chats", h.requireAPIKey(h.findTelegramChats))
 
 	mux.HandleFunc("GET /api/v1/session", h.getSession)
@@ -237,7 +246,9 @@ func (h *APIHandler) listIncidents(w http.ResponseWriter, r *http.Request) {
 
 func (h *APIHandler) requireAPIKey(next http.HandlerFunc) http.HandlerFunc {
 	if h.apiKey == "" {
-		return next
+		// Without a key the panel is open to this computer, but not to other
+		// websites in the same browser.
+		return h.sameOrigin(next)
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h.validAPIKey(r) {

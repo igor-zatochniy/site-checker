@@ -110,8 +110,8 @@ func (r *InMemoryMonitorRepository) MarkJobDead(_ context.Context, lease Process
 	return r.store.MarkJobDead(lease, lastError, now, now.Add(time.Duration(monitor.IntervalSeconds)*time.Second))
 }
 
-func (r *InMemoryMonitorRepository) AddCheck(_ context.Context, record CheckRecord, lease ProcessingLease, _ AlertPolicy) (Monitor, error) {
-	return r.store.AddCheck(record, lease)
+func (r *InMemoryMonitorRepository) AddCheck(_ context.Context, record CheckRecord, lease ProcessingLease, alertPolicy AlertPolicy) (Monitor, error) {
+	return r.store.AddCheckWithAlerts(record, lease, alertPolicy)
 }
 
 func (r *InMemoryMonitorRepository) ListChecks(_ context.Context, id string, offset, limit int) ([]CheckRecord, int, error) {
