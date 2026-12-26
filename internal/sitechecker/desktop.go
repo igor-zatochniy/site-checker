@@ -3,6 +3,7 @@ package sitechecker
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,12 +16,14 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const (
 	desktopFirstPort   = 8080
 	desktopPorts       = 20
 	desktopMaxLogBytes = 5 * 1024 * 1024
+	desktopLockPause   = 500 * time.Millisecond
 )
 
 var errAlreadyRunning = errors.New("another copy of the program uses the data folder")
@@ -53,11 +56,21 @@ func runDesktop(ctx context.Context, version, commit, buildDate string, out io.W
 	}
 
 	addressFile := filepath.Join(dir, "address.txt")
-	unlock, err := lockFile(filepath.Join(dir, "site-checker.lock"))
+	lock := filepath.Join(dir, "site-checker.lock")
+	unlock, err := lockFile(lock)
 	if errors.Is(err, errAlreadyRunning) {
-		address, _ := os.ReadFile(addressFile)
-		fmt.Fprintf(out, "\n  Site Checker is already running. The panel: %s\n", strings.TrimSpace(string(address)))
-		return open(strings.TrimSpace(string(address)))
+		content, _ := os.ReadFile(addressFile)
+		address := strings.TrimSpace(string(content))
+		running := runningDesktopVersion(ctx, address)
+		if running == "" || running == version {
+			fmt.Fprintf(out, "\n  Site Checker is already running. The panel: %s\n", address)
+			return open(address)
+		}
+		// Opening the panel of the old version would look like a failed update.
+		fmt.Fprintf(out, desktopOtherVersion, strings.TrimPrefix(running, "v"), strings.TrimPrefix(version, "v"))
+		if unlock, err = waitForLock(ctx, lock); ctx.Err() != nil {
+			return nil
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("lock the data folder: %w", err)
@@ -107,6 +120,54 @@ const desktopWelcome = `
 
   Your sites and their history: %s
 `
+
+const desktopOtherVersion = `
+  Site Checker %s is still open in another window.
+
+  Close that window, and version %s starts here by itself.
+  Your sites and their history stay.
+`
+
+// runningDesktopVersion asks the copy that already runs. An empty answer means
+// that it did not say.
+func runningDesktopVersion(ctx context.Context, address string) string {
+	if !strings.HasPrefix(address, "http://localhost:") {
+		return ""
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/api/v1/settings", nil)
+	if err != nil {
+		return ""
+	}
+	// Without the proxy of the environment: the request stays on this computer.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 3 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	var settings struct {
+		Version string `json:"version"`
+	}
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 64*1024)).Decode(&settings) != nil {
+		return ""
+	}
+	return settings.Version
+}
+
+func waitForLock(ctx context.Context, path string) (func(), error) {
+	ticker := time.NewTicker(desktopLockPause)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-ticker.C:
+		}
+		if unlock, err := lockFile(path); !errors.Is(err, errAlreadyRunning) {
+			return unlock, err
+		}
+	}
+}
 
 // desktopConfig ignores the settings of a server installation that may be in
 // the environment of a developer's computer. Network rules still apply, so that

@@ -94,6 +94,80 @@ func TestDesktopStartsKeepsSitesAndRunsOnce(t *testing.T) {
 	}
 }
 
+func TestDesktopNewVersionWaitsForTheOldOne(t *testing.T) {
+	cleanConfigEnv(t)
+	t.Setenv("SITE_CHECKER_DATA", t.TempDir())
+	type program struct {
+		cancel context.CancelFunc
+		opened chan string
+		done   chan error
+		words  chan string
+	}
+	start := func(version string) program {
+		ctx, cancel := context.WithCancel(t.Context())
+		p := program{cancel, make(chan string, 1), make(chan error, 1), make(chan string, 10)}
+		go func() {
+			p.done <- runDesktop(ctx, version, "none", "unknown", writerFunc(func(text []byte) { p.words <- string(text) }),
+				func(url string) error { p.opened <- url; return nil })
+		}()
+		return p
+	}
+	wait := func(what string, from chan string) string {
+		t.Helper()
+		select {
+		case text := <-from:
+			return text
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s did not happen", what)
+			return ""
+		}
+	}
+	stop := func(p program) {
+		t.Helper()
+		p.cancel()
+		select {
+		case err := <-p.done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("the program did not stop")
+		}
+	}
+
+	old := start("v1.2.3")
+	wait("the first start", old.opened)
+	impatient := start("v1.3.0")
+	wait("the explanation", impatient.words)
+	stop(impatient)
+
+	updated := start("v1.3.0")
+	if words := wait("the explanation", updated.words); !strings.Contains(words, "1.2.3 is still open") || !strings.Contains(words, "1.3.0 starts here by itself") {
+		t.Fatalf("explanation = %q", words)
+	}
+	select {
+	case address := <-updated.opened:
+		t.Fatalf("the new version opened %s of the old one", address)
+	case <-time.After(2 * desktopLockPause):
+	}
+	stop(old)
+	address := wait("the start of the new version", updated.opened)
+	if version := runningDesktopVersion(t.Context(), address); version != "v1.3.0" {
+		t.Fatalf("version = %q", version)
+	}
+	stop(updated)
+	if version := runningDesktopVersion(t.Context(), address); version != "" {
+		t.Fatalf("a closed program has version %q", version)
+	}
+}
+
+type writerFunc func([]byte)
+
+func (f writerFunc) Write(text []byte) (int, error) {
+	f(text)
+	return len(text), nil
+}
+
 func TestOnlyThisComputer(t *testing.T) {
 	handler := onlyThisComputer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 	for host, want := range map[string]int{
