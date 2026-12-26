@@ -230,13 +230,35 @@ func TestTelegramCommandOf(t *testing.T) {
 		want    string
 	}{
 		{"/status", true, telegramCommandStatus}, {"/status", false, telegramCommandStatus}, {"/STATUS@my_sites_bot now", false, telegramCommandStatus},
-		{"/status@other_bot", false, ""}, {"/start", false, telegramCommandHelp}, {"/start abc", true, telegramCommandHelp}, {"/help", true, telegramCommandHelp},
-		{"status", true, telegramCommandStatus}, {"status", false, ""}, {"hello", true, telegramCommandHelp}, {"hello", false, ""},
-		{"/unknown", true, telegramCommandHelp}, {"/unknown", false, ""}, {"", true, ""}, {"  ", true, ""},
+		{"/status@other_bot", false, ""}, {"/start", false, telegramCommandStart}, {"/start abc", true, telegramCommandStart}, {"/help", true, telegramCommandHelp},
+		{"status", true, telegramCommandStatus}, {"status", false, ""}, {"hello", true, telegramCommandUnknown}, {"hello", false, ""},
+		{"/invite", true, telegramCommandUnknown}, {"/invite", false, ""}, {"/invite@my_sites_bot", false, telegramCommandUnknown}, {"mail@my_sites_bot", false, ""},
+		{"", true, ""}, {"  ", true, ""},
 	} {
 		if got := telegramCommandOf(test.text, "My_Sites_Bot", test.private); got != test.want {
 			t.Errorf("command of %q (private: %t) = %q, want %q", test.text, test.private, got, test.want)
 		}
+	}
+}
+
+func TestTelegramBotAnswersWhatWasAsked(t *testing.T) {
+	fake := newFakeTelegram()
+	fake.updates <- "[]" // nothing waits from before the start
+	startTestBot(t, fake)
+	fake.wait(t, 4)
+	for _, test := range []struct{ updates, want string }{
+		{`[{"update_id":1,"message":{"text":"/invite",` + fromOurs + `}}]`, "knows only two commands"},
+		{`[{"update_id":2,"message":{"text":"/help",` + fromOurs + `}}]`, "looks after your sites"},
+		{`[{"update_id":3,"message":{"text":"/start",` + fromOurs + `}}]`, "Site Checker is connected"},
+		{`[{"update_id":4,"message":{"text":"/status",` + fromOurs + `}},{"update_id":5,"message":{"text":"thanks",` + fromOurs + `}}]`, "no sites yet"},
+	} {
+		fake.updates <- test.updates
+		fake.wait(t, 1)
+		fake.mu.Lock()
+		if last := fake.sent[len(fake.sent)-1]; !strings.Contains(last, test.want) {
+			t.Errorf("answer to %s = %q, want %q in it", test.updates, last, test.want)
+		}
+		fake.mu.Unlock()
 	}
 }
 

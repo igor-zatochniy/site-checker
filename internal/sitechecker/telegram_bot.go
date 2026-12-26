@@ -21,8 +21,10 @@ const (
 	telegramConflictPause = time.Minute
 	telegramMaxConflicts  = 3
 
-	telegramCommandStatus = "status"
-	telegramCommandHelp   = "help"
+	telegramCommandStart   = "start"
+	telegramCommandStatus  = "status"
+	telegramCommandHelp    = "help"
+	telegramCommandUnknown = "unknown"
 
 	telegramDescription      = "Site Checker looks after your sites around the clock. It writes here when a site goes down and when it is back.\n\n/status shows how your sites are doing right now."
 	telegramShortDescription = "Tells you when a site goes down and when it is back. Works with Site Checker."
@@ -38,11 +40,30 @@ var telegramCommands = []telegramCommand{
 	{Command: telegramCommandHelp, Description: "What this bot does"},
 }
 
+var telegramSitesButton = telegramButton{Text: "Show my sites", CallbackData: telegramCommandStatus, Style: telegramStyleMain}
+
 func telegramWelcomeCard() telegramCard {
 	return telegramCard{
 		banner:  telegramBannerConnected,
 		text:    "✅ <b>Site Checker is connected</b>\nMessages about your sites will arrive in this chat. Send /status at any time to see how they are doing.",
-		buttons: []telegramButton{{Text: "Show my sites", CallbackData: telegramCommandStatus, Style: telegramStyleMain}},
+		buttons: []telegramButton{telegramSitesButton},
+	}
+}
+
+// The next two have no picture: a big "Connected" says nothing to a person who
+// asked for something else.
+func telegramHelpCard() telegramCard {
+	return telegramCard{
+		text: "<b>This bot looks after your sites</b>\nIt writes here when a site goes down and when it is back.\n\n" +
+			"/status shows how your sites are doing now.\n\nTo add or change sites, open Site Checker.",
+		buttons: []telegramButton{telegramSitesButton},
+	}
+}
+
+func telegramUnknownCard() telegramCard {
+	return telegramCard{
+		text:    "<b>This bot knows only two commands</b>\n/status shows how your sites are doing now.\n/help tells what this bot does.",
+		buttons: []telegramButton{telegramSitesButton},
 	}
 }
 
@@ -202,11 +223,15 @@ func (c *telegramConversation) next(ctx context.Context) error {
 	command := ""
 	for _, update := range updates {
 		c.offset = max(c.offset, update.ID+1)
-		command = cmp.Or(c.commandIn(ctx, update), command)
+		// Three taps on Start need one answer, and the sites matter most.
+		if asked := c.commandIn(ctx, update); command != telegramCommandStatus {
+			command = cmp.Or(asked, command)
+		}
 	}
-	// Three taps on Start need one answer. A Start from before the connection
-	// has had its answer: the first message of Site Checker.
-	if command == telegramCommandHelp && !c.caught {
+	// A Start from before the connection has had its answer: the first message
+	// of Site Checker. Other old words are not worth one, except a question
+	// about the sites.
+	if command != telegramCommandStatus && !c.caught {
 		command = ""
 	}
 	c.caught = true
@@ -244,30 +269,32 @@ func (c *telegramConversation) isOurs(message *telegramIncoming) bool {
 	return strconv.FormatInt(message.Chat.ID, 10) == c.sender.chatID
 }
 
-// telegramCommandOf reads "/status" and "/status@our_bot". In a private chat
-// any other words get help, in a group they are not for the bot.
+// telegramCommandOf reads "/status" and "/status@our_bot". Words without a
+// command are for the bot in a private chat only.
 func telegramCommandOf(text, username string, private bool) string {
 	words := strings.Fields(text)
 	if len(words) == 0 {
 		return ""
 	}
 	name, isCommand := strings.CutPrefix(words[0], "/")
-	name, addressee, addressed := strings.Cut(name, "@")
-	if isCommand && addressed && !strings.EqualFold(addressee, username) {
+	addressed := false
+	if isCommand {
+		var addressee string
+		name, addressee, addressed = strings.Cut(name, "@")
+		if addressed && !strings.EqualFold(addressee, username) {
+			return ""
+		}
+	}
+	if !isCommand && !private {
 		return ""
 	}
-	switch strings.ToLower(name) {
-	case telegramCommandStatus:
-		if isCommand || private {
-			return telegramCommandStatus
-		}
-	case telegramCommandHelp, "start":
-		if isCommand || private {
-			return telegramCommandHelp
-		}
+	switch name = strings.ToLower(name); name {
+	case telegramCommandStart, telegramCommandStatus, telegramCommandHelp:
+		return name
 	}
-	if private {
-		return telegramCommandHelp
+	// In a group the command can belong to another bot.
+	if private || addressed {
+		return telegramCommandUnknown
 	}
 	return ""
 }
@@ -280,8 +307,12 @@ func (c *telegramConversation) answer(ctx context.Context, command string) error
 			return errors.Join(err, c.sender.show(ctx, telegramCard{text: "⚠️ <b>Site Checker cannot read its data now</b>\nTry again in a minute."}))
 		}
 		return c.sender.show(ctx, card)
-	case telegramCommandHelp:
+	case telegramCommandStart:
 		return c.sender.show(ctx, telegramWelcomeCard())
+	case telegramCommandHelp:
+		return c.sender.show(ctx, telegramHelpCard())
+	case telegramCommandUnknown:
+		return c.sender.show(ctx, telegramUnknownCard())
 	default:
 		return nil
 	}

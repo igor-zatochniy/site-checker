@@ -14,6 +14,8 @@ Site Checker also runs on an ordinary computer, without a server, a database, or
 2. Start it. The panel opens in the browser, and a small window with its address stays open.
 3. Paste your sites. To get messages in Telegram, press **Connect**: the panel finds your chat and sends the first message.
 
+To update, download the new file and start it. If the old version is still open, the new one asks you to close it and then starts by itself. Your sites and their history stay.
+
 The program is not signed yet, so Windows may show "Windows protected your PC". Press **More info**, then **Run anyway**. The checksum of the file is on the release page.
 
 - Sites are checked while the window is open and the computer is awake. For round-the-clock checks, use the server version below.
