@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"unicode"
+	"unicode/utf8"
 )
 
 const commandHelp = `Site Checker %s
@@ -46,8 +48,14 @@ func runCommand(args []string, version string, server *serverInstaller, out, pro
 		return 2
 	}
 	if err != nil {
-		_, _ = fmt.Fprintf(problems, "\n  %s\n\n", err)
+		_, _ = fmt.Fprintf(problems, "\n  %s\n\n", sentence(err.Error()))
 		return 1
 	}
 	return 0
+}
+
+// sentence starts with a capital letter, unlike an error in Go.
+func sentence(text string) string {
+	first, size := utf8.DecodeRuneInString(text)
+	return string(unicode.ToUpper(first)) + text[size:]
 }

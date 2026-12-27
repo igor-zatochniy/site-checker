@@ -258,7 +258,7 @@ func (s *serverInstaller) showPassword() error {
 		return err
 	}
 	if settings == "" {
-		return errors.New("Site Checker is not installed here. To install it: sudo ./site-checker install")
+		return errors.New("there is no Site Checker here. To install it: sudo ./site-checker install")
 	}
 	s.describe(settings)
 	return nil
@@ -269,7 +269,7 @@ func (s *serverInstaller) uninstall() error {
 		return err
 	}
 	if _, err := os.Stat(s.path(serverUnitPath)); errors.Is(err, fs.ErrNotExist) {
-		return errors.New("Site Checker is not installed here")
+		return errors.New("there is no Site Checker here")
 	}
 	if err := s.run("systemctl", "disable", "--now", serverServiceName); err != nil {
 		return err
