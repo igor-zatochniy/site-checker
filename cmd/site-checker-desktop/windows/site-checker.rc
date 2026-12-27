@@ -9,8 +9,8 @@ QUIETICON ICON "quiet.ico"
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION 0,4,0,0
-PRODUCTVERSION 0,4,0,0
+FILEVERSION 0,5,0,0
+PRODUCTVERSION 0,5,0,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -21,8 +21,8 @@ BEGIN
       VALUE "FileDescription", "Site Checker"
       VALUE "ProductName", "Site Checker"
       VALUE "CompanyName", "Igor Zatochniy"
-      VALUE "FileVersion", "0.4.0"
-      VALUE "ProductVersion", "0.4.0"
+      VALUE "FileVersion", "0.5.0"
+      VALUE "ProductVersion", "0.5.0"
       VALUE "InternalName", "site-checker"
       VALUE "OriginalFilename", "site-checker.exe"
     END
