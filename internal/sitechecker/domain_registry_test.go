@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,9 @@ func TestLookUpDomains(t *testing.T) {
 		if (monitor.Domain == "example.com") != shared || monitor.DomainExpiresAt.IsZero() == shared || monitor.DomainCheckedAt.IsZero() != busy {
 			t.Errorf("site = %+v", monitor)
 		}
+	}
+	if index := slices.IndexFunc(monitors, func(monitor Monitor) bool { return strings.Contains(monitor.URL, "busy") }); monitors[index].Domain != "busy.com" {
+		t.Errorf("nobody would see that the registry is silent: %+v", monitors[index])
 	}
 	for _, domain := range []string{"example.com", "busy.com"} {
 		if asked := registries[domain+" asked"]; asked == nil || asked.Error() != "once" {

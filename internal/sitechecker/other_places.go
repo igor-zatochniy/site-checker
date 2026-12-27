@@ -54,6 +54,9 @@ type PlaceAnswer struct {
 	StatusCode int    `json:"status_code,omitempty"`
 	LatencyMS  int64  `json:"latency_ms,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// Refused tells that the site turned this place away as a robot or a
+	// stranger. That says nothing about the site itself.
+	Refused bool `json:"refused,omitempty"`
 }
 
 // OtherPlaces asks computers in other countries to open a site.
@@ -315,6 +318,10 @@ func (m *globalpingMeasurement) answers(expectedStatus int) []PlaceAnswer {
 				answer.Error = "certificate problem: " + storableText(result.TLS.Error)
 			case result.StatusCode != expectedStatus:
 				answer.Error = fmt.Sprintf("unexpected status %d", result.StatusCode)
+				if check, _ := result.Headers[strings.ToLower(robotCheckHeader)].(string); check == robotCheckValue {
+					answer.Error = errRobotCheck
+				}
+				answer.Refused = answer.Error == errRobotCheck || slices.Contains(refusingStatuses, result.StatusCode)
 			default:
 				answer.OK = true
 			}
@@ -327,6 +334,9 @@ func (m *globalpingMeasurement) answers(expectedStatus int) []PlaceAnswer {
 	}
 	return answers
 }
+
+// refusingStatuses come from a firewall more often than from a broken site.
+var refusingStatuses = []int{http.StatusForbidden, http.StatusNotAcceptable, http.StatusTooManyRequests, http.StatusUnavailableForLegalReasons}
 
 var placeErrors = []struct {
 	pattern *regexp.Regexp

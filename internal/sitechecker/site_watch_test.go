@@ -341,6 +341,22 @@ func TestCheckerLooksForText(t *testing.T) {
 	}
 }
 
+func TestCheckerMeetsARobotCheck(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("cf-mitigated", "challenge")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	result := NewChecker(server.Client(), testCheckerConfig(t), nil).CheckMonitor(t.Context(), Monitor{URL: server.URL, ExpectedStatus: 200})
+	if result.Healthy || result.StatusCode != http.StatusForbidden || failureReason(result.Error, result.StatusCode) != "Robot check" {
+		t.Fatalf("result = %+v", result)
+	}
+	card := telegramAlertCard([]AlertPayload{{EventType: alertEventIncidentFailure, URL: "https://example.com/", Error: result.Error, StatusCode: 403, ConsecutiveFailures: 3, AlertNumber: 1}}, "", false)
+	if !strings.Contains(card.text, "Robot check since") || !strings.HasSuffix(card.text, "so visitors can probably still open it.") {
+		t.Fatalf("text = %s", card.text)
+	}
+}
+
 func TestCheckerReadsCertificate(t *testing.T) {
 	later, sooner := time.Now().Add(80*24*time.Hour).UTC().Truncate(time.Second), time.Now().Add(9*24*time.Hour).UTC().Truncate(time.Second)
 	secure := func(end time.Time) *tls.ConnectionState {

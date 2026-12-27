@@ -77,7 +77,7 @@ func (o *SecondOpinion) weigh(ctx context.Context, monitor Monitor, result Check
 	switch {
 	case memory.verdict == placesFine && age < onlyHereAge:
 		return seenElsewhere(result, memory.places)
-	case memory.verdict == placesDown && age < downEverywhereAge && memory.failures != threshold:
+	case memory.verdict != placesFine && !memory.askedAt.IsZero() && age < downEverywhereAge && memory.failures != threshold:
 		return result
 	}
 	unasked := result
@@ -104,6 +104,7 @@ func (o *SecondOpinion) weigh(ctx context.Context, monitor Monitor, result Check
 		}
 		return unasked
 	}
+	places = decisiveAnswers(places, result)
 	memory.verdict, memory.askedAt, memory.places = verdictOf(places), time.Now(), places
 	if memory.verdict != placesFine {
 		o.remember(monitor.ID, memory)
@@ -120,6 +121,18 @@ func (o *SecondOpinion) weigh(ctx context.Context, monitor Monitor, result Check
 	o.remember(monitor.ID, memory)
 	o.logger.Info("A site opens in other places but not from here", "monitor_id", monitor.ID, "error", result.Error)
 	return seenElsewhere(second, places)
+}
+
+// decisiveAnswers leaves out the places that the site turned away, unless it
+// answers this program in the same way.
+func decisiveAnswers(places []PlaceAnswer, here CheckResult) []PlaceAnswer {
+	var decisive []PlaceAnswer
+	for _, place := range places {
+		if !place.Refused || (place.Error == here.Error && place.Error != errRobotCheck) {
+			decisive = append(decisive, place)
+		}
+	}
+	return decisive
 }
 
 func verdictOf(places []PlaceAnswer) placeVerdict {

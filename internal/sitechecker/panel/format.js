@@ -108,6 +108,7 @@ export function siteName(url) {
 
 const REASONS = [
   { kind: 'text', pattern: /^expected text is not on the page/, short: () => 'Text not found' },
+  { kind: 'robot', pattern: /^a robot check of the site/, short: () => 'Robot check' },
   { kind: 'timeout', pattern: /deadline exceeded|timeout|timed out/i, short: (_, wait) => (wait ? `No answer in ${wait} s` : 'No answer') },
   { kind: 'domain', pattern: /no such host|server misbehaving|lookup /i, short: () => 'Domain not found' },
   { kind: 'certificate', pattern: /x509|certificate|tls:/i, short: () => 'Certificate problem' },
@@ -140,6 +141,7 @@ function statusKind(status) {
 
 const MEANINGS = {
   text: 'The site answers, but the text that you wait for is not on the page. It may be empty or show an error to visitors, so open it and look.',
+  robot: 'The protection of the site, such as Cloudflare, lets only people in, so visitors can probably still open it. Ask the owner to allow the address of Site Checker.',
   timeout: 'The server is overloaded, or it hangs on a slow page. Start with the hosting panel.',
   domain: 'The domain has expired, or its DNS records changed. Start with the domain registrar.',
   certificate: 'The HTTPS certificate has expired or belongs to another domain. Browsers show visitors a warning.',

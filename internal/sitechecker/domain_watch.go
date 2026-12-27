@@ -79,10 +79,14 @@ func lookUpDomains(ctx context.Context, repo DomainRepository, registries domain
 				logger.Info("The registry did not say when a domain ends", "domain", domain, "error", known.err)
 			}
 		}
+		again := domainLookupEvery
 		if known.err != nil {
-			continue
+			if monitor.Domain != "" {
+				continue // what was known before still counts
+			}
+			known.record, again = DomainRecord{Name: known.record.Name, Unanswered: true}, domainLookupRetry
 		}
-		if err := repo.StoreDomain(ctx, monitor, known.record, domainLookupEvery); err != nil {
+		if err := repo.StoreDomain(ctx, monitor, known.record, again); err != nil {
 			return err
 		}
 	}
@@ -142,6 +146,9 @@ func (s *MonitorStore) StoreDomain(asked Monitor, record DomainRecord, again tim
 		return
 	}
 	monitor.Domain, monitor.DomainExpiresAt, monitor.DomainCheckedAt = record.Name, record.ExpiresAt, now
+	if record.Unanswered {
+		monitor.DomainCheckedAt = time.Time{}
+	}
 	s.byID[asked.ID] = monitor
 	s.domainLookups[asked.ID] = now.Add(again)
 }

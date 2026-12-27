@@ -123,6 +123,38 @@ func TestSecondOpinion(t *testing.T) {
 	}
 }
 
+// A robot check in front of a site turns volunteers away, no matter whether
+// the site works.
+func TestRefusedPlacesDecideNothing(t *testing.T) {
+	refused := PlaceAnswer{City: "Dnipro", Country: "UA", StatusCode: 403, Error: errRobotCheck, Refused: true}
+	firewall := PlaceAnswer{City: "Lodz", Country: "PL", StatusCode: 403, Error: "unexpected status 403", Refused: true}
+	fine := placesThatSee(true, true, true)
+	monitor := Monitor{ID: "mon_1", URL: "https://example.com/", TimeoutSeconds: 5, ExpectedStatus: 200}
+	for name, test := range map[string]struct {
+		here    CheckResult
+		answers []PlaceAnswer
+		healthy bool
+		places  int
+	}{
+		"all turned away":              {CheckResult{Error: "timeout"}, []PlaceAnswer{refused, refused, firewall}, false, 0},
+		"one turned away":              {CheckResult{Error: "timeout"}, []PlaceAnswer{refused, fine[1], fine[2]}, true, 2},
+		"the same firewall everywhere": {CheckResult{Error: "unexpected status 403", StatusCode: 403}, []PlaceAnswer{firewall, firewall, firewall}, false, 3},
+		"a robot check everywhere":     {CheckResult{Error: errRobotCheck, StatusCode: 403}, []PlaceAnswer{refused, refused, refused}, false, 0},
+	} {
+		places := &fakePlaces{answers: test.answers}
+		opinion := NewSecondOpinion(places, discardLogger())
+		weigh := func() CheckResult {
+			return opinion.weigh(t.Context(), monitor, test.here, 3, 2*time.Minute, func(context.Context) CheckResult { return test.here })
+		}
+		if result := weigh(); result.Healthy != test.healthy || len(result.Places) != test.places {
+			t.Errorf("%s: result = %+v", name, result)
+		}
+		if weigh(); places.asked != 1 {
+			t.Errorf("%s: asked %d times in a minute", name, places.asked)
+		}
+	}
+}
+
 func TestVerdictOfPlaces(t *testing.T) {
 	for _, test := range []struct {
 		states []bool

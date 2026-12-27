@@ -34,6 +34,8 @@ var domainNames = idna.New(idna.MapForLookup(), idna.StrictDomainName(false))
 type DomainRecord struct {
 	Name      string
 	ExpiresAt time.Time
+	// Unanswered tells that the registry was asked and said nothing yet.
+	Unanswered bool
 }
 
 // DomainRegistries asks the registries of domains when a registration ends.

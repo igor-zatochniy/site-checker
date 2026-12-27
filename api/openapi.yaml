@@ -1151,6 +1151,9 @@ components:
           type: integer
         error:
           type: string
+        refused:
+          type: boolean
+          description: True if the site turned this place away as a robot. That says nothing about the site itself.
     ManualCheckJobReceipt:
       type: object
       required: [job_id, monitor_id, kind, status, created_at, deduplicated]

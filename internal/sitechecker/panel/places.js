@@ -28,16 +28,24 @@ export function openPlaces(monitor) {
   const name = format.siteName(monitor.url);
   const state = { places: null, trouble: '' };
 
+  // A place that the protection of the site turned away says nothing about it.
+  const summary = () => {
+    const told = state.places.filter((place) => !place.refused);
+    const fine = told.filter((place) => place.ok).length;
+    if (!told.length) return `The protection of ${name} lets only people in, so other countries cannot check it. The checks from here decide alone.`;
+    if (fine === told.length) return fine === state.places.length ? `${name} opens from everywhere.` : `${name} opens. Its protection turned some places away.`;
+    return fine ? `${name} opens from some places only.` : `${name} does not open from other countries either.`;
+  };
+  const shown = (place) => (place.ok ? { status: 'up', icon: icons.up(), text: 'Opens' } : place.refused ? { status: 'paused', icon: icons.paused(), text: 'Turned away' }
+    : { status: 'down', icon: icons.down(), text: format.reason(place.error, place.status_code).short });
+
   const controls = openDialog((self) => {
-    const fine = state.places?.filter((place) => place.ok).length;
     return [
       h('div', { class: 'dialog-head' }, h('h2', { id: 'places-title' }, 'From other countries'), closeButton(self)),
-      h('p', { role: 'status' }, state.trouble || (!state.places ? `Computers in other countries open ${name} now. This takes up to 15 seconds.`
-        : fine === state.places.length ? `${name} opens from everywhere.` : fine ? `${name} opens from some places only.` : `${name} does not open from other countries either.`)),
-      state.places ? h('table', { class: 'plain places' }, h('tbody', {}, state.places.map((place) => h('tr', { class: place.ok ? null : 'is-bad' },
+      h('p', { role: 'status' }, state.trouble || (!state.places ? `Computers in other countries open ${name} now. This takes up to 15 seconds.` : summary())),
+      state.places ? h('table', { class: 'plain places' }, h('tbody', {}, state.places.map((place) => h('tr', { class: place.ok || place.refused ? null : 'is-bad' },
         h('th', { scope: 'row' }, place.city, h('span', { class: 'hint' }, countryOf(place.country))),
-        h('td', {}, h('span', { class: `status status-${place.ok ? 'up' : 'down'}` }, place.ok ? icons.up() : icons.down(),
-          place.ok ? 'Opens' : format.reason(place.error, place.status_code).short)),
+        h('td', {}, h('span', { class: `status status-${shown(place).status}` }, shown(place).icon, shown(place).text)),
         h('td', { class: 'right' }, place.latency_ms ? format.milliseconds(place.latency_ms) : ''))))) : null,
       h('div', { class: 'dialog-actions' },
         h('button', { type: 'button', class: 'button', disabled: !state.places && !state.trouble, onClick: ask }, 'Ask again')),

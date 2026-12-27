@@ -416,6 +416,9 @@ func telegramSiteCard(payload AlertPayload, panelURL string) telegramCard {
 		}
 		card.text = fmt.Sprintf("🔴 <b>%s %s</b>\n%s since %s, %s.",
 			name, state, failureReason(payload.Error, payload.StatusCode), telegramTime(payload.StartedAt, payload.CheckedAt), checksInARow(payload.ConsecutiveFailures))
+		if payload.Error == errRobotCheck {
+			card.text += "\nThe protection of the site lets only people in, so visitors can probably still open it."
+		}
 		if said := elsewhereWords(payload.Elsewhere); said != "" && payload.topic() == alertTopicOutage {
 			card.text += "\n" + html.EscapeString(said)
 		}
@@ -573,6 +576,7 @@ var failureReasons = []struct {
 	text    string
 }{
 	{regexp.MustCompile(`^` + errExpectedTextMissing), "Text not found"},
+	{regexp.MustCompile(`^` + errRobotCheck), "Robot check"},
 	{regexp.MustCompile(`(?i)deadline exceeded|timeout|timed out`), "No answer"},
 	{regexp.MustCompile(`(?i)no such host|server misbehaving|lookup `), "Domain not found"},
 	{regexp.MustCompile(`(?i)x509|certificate|tls:`), "Certificate problem"},
@@ -583,7 +587,7 @@ var failureReasons = []struct {
 
 // failureReason turns a technical error into the words that the panel uses.
 func failureReason(lastError string, statusCode int) string {
-	if statusCode != 0 && lastError != errExpectedTextMissing {
+	if statusCode != 0 && lastError != errExpectedTextMissing && lastError != errRobotCheck {
 		return fmt.Sprintf("Status %d", statusCode)
 	}
 	for _, reason := range failureReasons {

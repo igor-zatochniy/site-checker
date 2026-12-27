@@ -97,6 +97,7 @@ A site can work for everybody and still not open from one server: a firewall blo
 Press **Other countries** on the page of a site to ask at any time, or type `site-checker ask example.com` on a server.
 
 - Globalping learns the address of a site only when the site does not answer, or when you ask. Addresses in a private network and addresses with a query, which may hold a secret, never leave: for them the checks from here decide alone.
+- The protection of some sites, such as the robot check of Cloudflare, turns these computers away. Such an answer does not count, because people can still open the site.
 - 250 questions an hour are free, and each time takes three. If there are too many or nobody answers, the checks from here decide alone as well.
 - For an address with a path, such as `example.com/shop`, Globalping is going to ask for a free key. Create one in its [dashboard](https://dash.globalping.io) and set `GLOBALPING_TOKEN`.
 - `OTHER_PLACES` names the countries, and `off` turns this off. Choose those where your visitors are.

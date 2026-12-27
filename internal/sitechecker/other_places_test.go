@@ -108,6 +108,17 @@ func TestOtherPlacesOpenASite(t *testing.T) {
 	}
 }
 
+func TestOtherPlacesMeetARobotCheck(t *testing.T) {
+	const challenge = `{"status":"finished","headers":{"cf-mitigated":"challenge","server":"cloudflare"},"statusCode":403,"timings":{"total":26},"tls":{"authorized":true}}`
+	fake := &fakeGlobalping{results: []string{strings.Join([]string{
+		place("Dnipro", "UA", challenge), place("Berlin", "DE", answered(429, 30)), place("Warsaw", "PL", answered(404, 40)),
+	}, ",")}}
+	answers, err := startFakeGlobalping(t, fake).Ask(t.Context(), "https://example.com/", 200, time.Second)
+	if err != nil || len(answers) != 3 || answers[0].Error != errRobotCheck || !answers[0].Refused || !answers[1].Refused || answers[2].Refused {
+		t.Fatalf("answers = %+v, error = %v", answers, err)
+	}
+}
+
 func TestOtherPlacesFollowRedirects(t *testing.T) {
 	fake := &fakeGlobalping{results: []string{
 		strings.Join([]string{place("Kyiv", "UA", redirected("https://www.example.com/")), place("Berlin", "DE", redirected("https://www.example.com/")), place("Lviv", "UA", failedWith("probe trouble", "internal"))}, ","),

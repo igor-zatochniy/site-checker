@@ -82,9 +82,9 @@ func (r *PostgresMonitorRepository) StoreDomain(ctx context.Context, monitor Mon
 		UPDATE monitors
 		SET domain = $3,
 			domain_expires_at = $4,
-			domain_checked_at = clock_timestamp(),
+			domain_checked_at = CASE WHEN $6 THEN NULL ELSE clock_timestamp() END,
 			domain_lookup_at = clock_timestamp() + $5::interval
 		WHERE id = $1 AND url = $2
-	`, monitor.ID, monitor.URL, record.Name, nullableTime(record.ExpiresAt), again)
+	`, monitor.ID, monitor.URL, record.Name, nullableTime(record.ExpiresAt), again, record.Unanswered)
 	return err
 }

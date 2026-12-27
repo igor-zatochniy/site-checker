@@ -204,7 +204,8 @@ function settings(monitor, navigate) {
       monitor.expected_text ? line('Text on the page', `“${monitor.expected_text}”`) : null,
       line('Slow', monitor.slow_after_ms ? `More than ${format.seconds(monitor.slow_after_ms)}` : 'No messages'),
       certificate ? line('Certificate', `Until ${format.fullDay(certificate)}`) : null,
-      monitor.domain ? line('Domain', domain ? `Until ${format.fullDay(domain)}` : `The .${monitor.domain.split('.').pop()} registry does not tell`) : null,
+      monitor.domain ? line('Domain', domain ? `Until ${format.fullDay(domain)}`
+        : `The .${monitor.domain.split('.').pop()} registry ${format.time(monitor.domain_checked_at) ? 'does not tell' : 'has not answered yet'}`) : null,
       monitor.client_language ? line('Client reads', languageOf(monitor.client_language).name) : null,
       line('Added', format.fullDay(format.time(monitor.created_at)))),
     h('button', { type: 'button', class: 'text-button danger', onClick: () => askDelete(monitor, navigate) }, 'Delete this site'));

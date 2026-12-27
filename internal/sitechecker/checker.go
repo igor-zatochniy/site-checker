@@ -101,6 +101,9 @@ func (c *Checker) Check(ctx context.Context, job CheckJob) (result CheckResult) 
 	}
 	if !c.cfg.ExpectedStatus.Allows(resp.StatusCode) {
 		result.Error = fmt.Sprintf("unexpected status %d", resp.StatusCode)
+		if resp.Header.Get(robotCheckHeader) == robotCheckValue {
+			result.Error = errRobotCheck
+		}
 		return result
 	}
 	if job.ExpectedText != "" {
@@ -121,6 +124,14 @@ func (c *Checker) Check(ctx context.Context, job CheckJob) (result CheckResult) 
 	result.Healthy = true
 	return result
 }
+
+// Cloudflare says with this header that it wants proof that a person opens the
+// page. The site itself may be fine behind it.
+const (
+	robotCheckHeader = "Cf-Mitigated"
+	robotCheckValue  = "challenge"
+	errRobotCheck    = "a robot check of the site stopped the request"
+)
 
 // certificateOf looks at all the addresses that led to the page. If one of
 // them loses its certificate, visitors do not get to the page either.
