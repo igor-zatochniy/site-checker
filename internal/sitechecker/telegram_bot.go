@@ -28,6 +28,7 @@ const (
 	telegramCommandHelp    = "help"
 	telegramCommandUnknown = "unknown"
 	telegramCommandTake    = "take"
+	telegramCommandNote    = "note"
 
 	telegramDescription      = "Site Checker looks after your sites around the clock. It writes here when a site goes down and when it is back.\n\n/status shows how your sites are doing right now."
 	telegramShortDescription = "Tells you when a site goes down and when it is back. Works with Site Checker."
@@ -196,6 +197,7 @@ type telegramTap struct {
 	Data string `json:"data"`
 	From struct {
 		FirstName string `json:"first_name"`
+		Language  string `json:"language_code"`
 	} `json:"from"`
 	Message *telegramIncoming `json:"message"`
 }
@@ -265,6 +267,10 @@ func (c *telegramConversation) commandIn(ctx context.Context, update telegramUpd
 		}
 		if callback.Data == telegramCommandTake {
 			c.take(ctx, callback)
+			return ""
+		}
+		if command, details, _ := strings.Cut(callback.Data, ":"); command == telegramCommandNote {
+			c.note(ctx, callback, details)
 			return ""
 		}
 		c.answerTap(ctx, callback, "")

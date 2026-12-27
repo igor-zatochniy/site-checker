@@ -2,10 +2,11 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
 import { state, changed, refresh, checkNow, statusOf, takenBy, isLate, onDesktop, noResult } from './store.js';
-import { bars, copyAndSay, hidden, icons, openDialog, say, shell } from './parts.js';
+import { bars, hidden, icons, openDialog, say, shell } from './parts.js';
 import { failure, take } from './sites.js';
 import { connected, trouble } from './alerts.js';
-import { clientNote, lastOutage } from './note.js';
+import { openNote } from './note.js';
+import { languageOf } from './languages.js';
 import { absencesSince, coverage, share } from './day.js';
 
 const CHART = 60;
@@ -177,6 +178,7 @@ function settings(monitor, navigate) {
     h('dl', { class: 'facts' },
       line('Check every', format.every(monitor.interval_seconds)),
       line('Healthy', `Status ${monitor.expected_status} within ${monitor.timeout_seconds} s`),
+      monitor.client_language ? line('Client reads', languageOf(monitor.client_language).name) : null,
       line('Added', format.fullDay(format.time(monitor.created_at)))),
     h('button', { type: 'button', class: 'text-button danger', onClick: () => askDelete(monitor, navigate) }, 'Delete this site'));
 }
@@ -303,7 +305,7 @@ export function siteView(id, navigate) {
         h('div', { class: 'hero-actions' },
           free ? h('button', { type: 'button', class: 'button dark', onClick: () => take([page.item], () => Promise.all([load(), refresh()])) }, 'I am on it') : null,
           status === 'paused' ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
-          h('button', { type: 'button', class: 'button line', onClick: () => copyAndSay(clientNote(page.item, lastOutage(page.incidents), page.month?.stats), 'The note is copied. Paste it into a chat or an email.') }, 'Copy a note for the client'),
+          h('button', { type: 'button', class: 'button line', onClick: () => openNote(monitor) }, 'Note for the client'),
           h('button', { type: 'button', class: status === 'paused' ? 'button dark' : 'button line', onClick: () => setEnabled(status === 'paused') }, status === 'paused' ? 'Resume' : 'Pause'))),
       chart(status, monitor, text))),
     stats ? h('section', { class: 'numbers' }, h('dl', { class: 'wrap' },

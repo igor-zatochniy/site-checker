@@ -75,9 +75,19 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "sendPhoto":
 		_ = r.ParseMultipartForm(1 << 20)
 		f.note(&f.sent, r.FormValue("caption"))
-	case "sendMessage":
+	case "sendMessage", "editMessageText":
 		var message telegramMessage
 		_ = json.NewDecoder(r.Body).Decode(&message)
+		if message.ReplyMarkup != nil {
+			for _, row := range message.ReplyMarkup.Rows {
+				for _, button := range row {
+					message.Text += " [" + button.Text + "]"
+				}
+			}
+		}
+		if method == "editMessageText" {
+			message.Text = "edited: " + message.Text
+		}
 		f.note(&f.sent, message.Text)
 	case "answerCallbackQuery":
 		var answer struct {
@@ -321,6 +331,71 @@ func TestTelegramBotTakesOutages(t *testing.T) {
 	}
 	if !sender.listens.Load() {
 		t.Error("the bot answers, but the messages would have no button")
+	}
+}
+
+func TestTelegramBotWritesToTheClient(t *testing.T) {
+	kyiv, err := time.LoadLocation("Europe/Kyiv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := time.Local
+	time.Local = kyiv
+	t.Cleanup(func() { time.Local = local })
+
+	fake := newFakeTelegram()
+	fake.updates <- "[]"
+	_, channels := startTestBot(t, fake)
+	fake.wait(t, 4)
+	service := channels[alertChannelTelegram].(*TelegramSender).monitors
+	policy := AlertPolicy{Enabled: true, Channels: []string{alertChannelTelegram}, FailureThreshold: 1, Cooldown: time.Hour}
+	var sites []Monitor
+	add := func(address string) {
+		t.Helper()
+		monitor, err := service.repo.Create(t.Context(), MonitorInput{URL: address, IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sites = append(sites, monitor)
+	}
+	update := 0
+	tap := func(data, language string, news int) {
+		t.Helper()
+		update++
+		fake.updates <- fmt.Sprintf(`[{"update_id":%d,"callback_query":{"id":"9","data":%q,"from":{"first_name":"Igor","language_code":%q},"message":{"message_id":77,%s}}}]`, update, data, language, fromOurs)
+		fake.wait(t, news)
+	}
+
+	add("http://1.1.1.1/a")
+	tap("note", "uk", 1) // nothing to write about
+	addTestCheck(t, t.Context(), service.repo, sites[0], false, 20, policy)
+	tap("note", "uk", 2)
+	tap("note:"+sites[0].ID, "fr", 2)
+	tap("note:"+sites[0].ID+":de", "uk", 2)
+	tap("note:"+sites[0].ID, "uk", 2) // the choice stays
+	add("http://1.1.1.1/b")
+	addTestCheck(t, t.Context(), service.repo, sites[1], false, 20, policy)
+	tap("note", "uk", 2)
+	tap("note:mon_gone", "uk", 1)
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if want := []string{"answerCallbackQuery No site was down in the last 24 hours.", "answerCallbackQuery", "answerCallbackQuery", "answerCallbackQuery", "answerCallbackQuery", "answerCallbackQuery",
+		"answerCallbackQuery This site is no longer on your list."}; !slices.Equal(fake.calls[4:], want) {
+		t.Errorf("calls = %q", fake.calls[4:])
+	}
+	for index, want := range [][]string{
+		{"Ваш сайт 1.1.1.1/a перестав відповідати ", "Напишемо, щойно він запрацює. [Copy] [English] [Русский] [Deutsch]"},
+		{"Your site 1.1.1.1/a stopped answering ", " [Copy] [Українська] [Русский] [Deutsch]"},
+		{"edited: Ihre Website 1.1.1.1/a ist ", " Uhr ausgefallen.", " [Copy] [English] [Українська] [Русский]"},
+		{"Ihre Website 1.1.1.1/a ist "},
+		{"<b>Which site is the note about?</b> [1.1.1.1/a] [1.1.1.1/b]"},
+	} {
+		for _, part := range want {
+			if !strings.Contains(fake.sent[index], part) {
+				t.Errorf("message %d = %q, want %q", index, fake.sent[index], part)
+			}
+		}
 	}
 }
 

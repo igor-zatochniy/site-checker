@@ -271,6 +271,48 @@ paths:
                 $ref: "#/components/schemas/IncidentListResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/monitors/{id}/note:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    get:
+      tags: [Monitors]
+      summary: Write a note about the site for the client
+      description: >-
+        One paragraph about the outage that goes on, the one that ended in the
+        last 24 hours, or a quiet month, ready to paste into a chat or an email.
+      operationId: getClientNote
+      parameters:
+        - name: language
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [en, uk, ru, de]
+        - name: time_zone
+          in: query
+          description: IANA name of the client's time zone. Without it the note names no hours.
+          schema:
+            type: string
+            example: Europe/Kyiv
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "200":
+          description: The note
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [language, text]
+                properties:
+                  language:
+                    type: string
+                  text:
+                    type: string
   /api/v1/overview:
     get:
       tags: [Overview]
@@ -719,6 +761,8 @@ components:
         enabled:
           type: boolean
           default: true
+        client_language:
+          $ref: "#/components/schemas/ClientLanguage"
     MonitorPatch:
       type: object
       additionalProperties: false
@@ -742,6 +786,8 @@ components:
           description: Exact status expected from the final response after all permitted redirects; intermediate redirect statuses are not matched.
         enabled:
           type: boolean
+        client_language:
+          $ref: "#/components/schemas/ClientLanguage"
     Monitor:
       type: object
       additionalProperties: false
@@ -789,6 +835,12 @@ components:
           format: date-time
         last_error:
           type: string
+        client_language:
+          $ref: "#/components/schemas/ClientLanguage"
+    ClientLanguage:
+      type: string
+      enum: ["", en, uk, ru, de]
+      description: Language of the notes and reports about this site. Empty until somebody chooses one.
     CheckRecord:
       type: object
       required: [id, monitor_id, status_code, latency_ms, success, checked_at]

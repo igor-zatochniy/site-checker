@@ -39,5 +39,7 @@ func TestPostgresOverviewRepository(t *testing.T) {
 	if err := RunMigrations(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	assertOverviewRepository(t, ctx, NewPostgresMonitorRepository(pool, NewNetworkPolicy(testCheckerConfig(t))))
+	repo := NewPostgresMonitorRepository(pool, NewNetworkPolicy(testCheckerConfig(t)))
+	assertOverviewRepository(t, ctx, repo)
+	assertClientLanguage(t, ctx, repo)
 }

@@ -154,16 +154,16 @@ type telegramCard struct {
 	count  int
 	checks []CheckPoint
 	text   string
-	// Action has a row of its own above the other buttons.
-	action  *telegramButton
+	// Each action has a row of its own above the other buttons.
+	actions []telegramButton
 	buttons []telegramButton
 	silent  bool
 }
 
 func (c telegramCard) keyboard() *telegramKeyboard {
 	var rows [][]telegramButton
-	if c.action != nil {
-		rows = append(rows, []telegramButton{*c.action})
+	for _, action := range c.actions {
+		rows = append(rows, []telegramButton{action})
 	}
 	if len(c.buttons) > 0 {
 		rows = append(rows, c.buttons)
@@ -179,6 +179,12 @@ type telegramButton struct {
 	URL          string `json:"url,omitempty"`
 	CallbackData string `json:"callback_data,omitempty"`
 	Style        string `json:"style,omitempty"`
+	// CopyText puts the text on the clipboard of the reader.
+	CopyText *telegramCopyText `json:"copy_text,omitempty"`
+}
+
+type telegramCopyText struct {
+	Text string `json:"text"`
 }
 
 type telegramKeyboard struct {
@@ -374,8 +380,16 @@ func telegramAlertCard(events []AlertPayload, panelURL string, listens bool) tel
 			card.addLink("Open the panel", panelURL)
 		}
 	}
-	if listens && events[0].topic() != alertTopicRecovery {
-		card.action = &telegramTakeButton
+	if listens {
+		if events[0].topic() != alertTopicRecovery {
+			card.actions = append(card.actions, telegramTakeButton)
+		}
+		note := telegramButton{Text: "Note for the client", CallbackData: telegramCommandNote}
+		if len(events) == 1 {
+			note.CallbackData += ":" + events[0].MonitorID
+		}
+		card.actions = append(card.actions, note)
+		card.actions[0].Style = telegramStyleMain
 	} else if len(card.buttons) > 0 {
 		card.buttons[0].Style = telegramStyleMain
 	}

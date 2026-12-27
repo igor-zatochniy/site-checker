@@ -91,6 +91,7 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/incidents/{id}/acknowledgement", h.requireAPIKey(h.withRequestTimeout(h.acknowledgeIncident)))
 
 	mux.HandleFunc("GET /api/v1/monitors/{id}/incidents", h.requireAPIKey(h.withRequestTimeout(h.listMonitorIncidents)))
+	mux.HandleFunc("GET /api/v1/monitors/{id}/note", h.requireAPIKey(h.withRequestTimeout(h.getClientNote)))
 	mux.HandleFunc("GET /api/v1/overview", h.requireAPIKey(h.withRequestTimeout(h.getOverview)))
 	mux.HandleFunc("GET /api/v1/report", h.requireAPIKey(h.withRequestTimeout(h.getReport)))
 	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))

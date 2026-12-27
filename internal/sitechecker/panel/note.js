@@ -1,24 +1,55 @@
+import { h } from './dom.js';
+import { api } from './api.js';
 import * as format from './format.js';
-import { statusOf, threshold } from './store.js';
+import { refresh } from './store.js';
+import { closeButton, copy, openDialog, say } from './parts.js';
+import { languageChoice, likelyLanguage } from './languages.js';
 
-// Text for the client, ready to paste into a chat or an email. The outage is
-// one that is over; without it the note is about the site as it is now.
-export function clientNote(item, outage, month) {
-  const { monitor, open_incident: incident } = item;
-  const status = statusOf(item);
+// A note for the client, ready to paste into a chat or an email. A person sees
+// it before copying, in the language of the client, and may change the words.
+export async function openNote(monitor) {
   const name = format.siteName(monitor.url);
-  if (status === 'down' || status === 'failing') {
-    const noticed = format.time(incident.last_alerted_at) ? 'We noticed it right away and are working on it.' : 'We are working on it.';
-    return `Your site ${name} stopped answering ${format.when(format.time(incident.first_failure_at))}. ${noticed} I will write as soon as it is back.`;
+  const note = { language: likelyLanguage(monitor.client_language).code, text: '', failed: false };
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  const controls = openDialog((self) => [
+    h('div', { class: 'dialog-head' }, h('h2', { id: 'note-title' }, 'Note for the client'), closeButton(self)),
+    h('form', { class: 'note-form', onSubmit: (event) => { event.preventDefault(); take(self); } },
+      languageChoice(note.language, choose),
+      h('div', { class: 'field' }, h('label', { for: 'note-text' }, `About ${name}`),
+        h('textarea', { id: 'note-text', rows: 5, lang: note.language, value: note.text, onInput: (event) => { note.text = event.target.value; } }),
+        h('span', { class: 'error', role: 'alert' }, note.failed ? 'The note was not written. Choose the language again.' : '')),
+      h('div', { class: 'dialog-actions' }, h('button', { type: 'submit', class: 'button big', autofocus: true }, 'Copy the note'))),
+  ], { label: 'note-title' });
+
+  async function write() {
+    const { language } = note;
+    try {
+      const { text } = await api.note(monitor.id, language, zone);
+      if (note.language !== language) return;
+      Object.assign(note, { text, failed: false });
+    } catch {
+      note.failed = true;
+    }
+    controls.update();
   }
-  if (outage) return `Your site ${name} is working again. It went down ${format.when(outage.start)} and was back in ${format.duration(outage.end - outage.start)}. We keep watching it.`;
-  const stats = month || item.stats;
-  return stats?.checks_total
-    ? `Your site ${name} is working. We checked it ${format.number(stats.checks_total)} times in the last ${month ? 30 : 7} days, and it answered ${format.percent(stats)} of the time.`
-    : `Your site ${name} is working. We keep checking it.`;
+
+  // The next note and report about this site come in this language.
+  function choose(code) {
+    note.language = code;
+    write();
+    api.change(monitor.id, { client_language: code }).then(refresh, () => {});
+  }
+
+  async function take(self) {
+    if (!note.text) return;
+    if (await copy(note.text)) {
+      self.close();
+      say(`The note in ${LANGUAGE_NAMES[note.language]} is copied. Paste it into a chat or an email.`);
+    } else document.getElementById('note-text').select();
+  }
+
+  await write();
 }
 
-export function lastOutage(incidents) {
-  const latest = incidents.find((entry) => entry.failure_count >= threshold() && format.time(entry.resolved_at) > Date.now() - format.DAY);
-  return latest ? { start: format.time(latest.first_failure_at), end: format.time(latest.resolved_at) } : null;
-}
+const LANGUAGE_NAMES = { en: 'English', uk: 'Ukrainian', ru: 'Russian', de: 'German' };

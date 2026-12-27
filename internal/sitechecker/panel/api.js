@@ -61,6 +61,7 @@ export const api = {
   remove: (id) => request('DELETE', `/monitors/${segment(id)}`),
   checkNow: (id) => request('POST', `/monitors/${segment(id)}/check`),
   checks: (id, limit, offset = 0) => request('GET', `/monitors/${segment(id)}/checks?limit=${limit}&offset=${offset}`),
+  note: (id, language, zone) => request('GET', `/monitors/${segment(id)}/note?${new URLSearchParams({ language, time_zone: zone })}`),
   siteIncidents: (id, limit) => request('GET', `/monitors/${segment(id)}/incidents?limit=${limit}`),
   acknowledge: (id) => request('POST', `/incidents/${segment(id)}/acknowledgement`),
   unacknowledge: (id) => request('DELETE', `/incidents/${segment(id)}/acknowledgement`),

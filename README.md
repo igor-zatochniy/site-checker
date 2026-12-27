@@ -32,9 +32,9 @@ To build it yourself: `GOOS=windows go build -ldflags -H=windowsgui -o site-chec
 Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
 
 - **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, a slow answer, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
-- **One site.** The last 60 checks, 30 days of history, incidents, what an error usually means in plain words, settings, and a ready note for the client.
+- **One site.** The last 60 checks, 30 days of history, incidents, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
-- **Report.** A client report for a week or a month with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
+- **Report.** A client report for a week or a month in the language of the client, with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
 
 The panel makes no requests to other hosts, runs under a strict Content Security Policy, works on a phone, and is built for keyboards and screen readers. It talks to the same API as every other client. The API key is exchanged for an `HttpOnly`, `SameSite=Strict` session cookie and is not stored in the browser. Sessions are stateless and signed with a key derived from `API_KEY`, so they work across API replicas. Signing out removes the cookie from that browser; changing `API_KEY` ends every session.
 
@@ -51,6 +51,10 @@ Site Checker writes to a Telegram chat when a site goes down and when it is back
 > It was down for 44 minutes, since 03:12.
 
 Press **I am on it** under a message, and the reminders stop until the site is back. In a group everybody sees who took it.
+
+**Note for the client** writes a short text about the outage that you can send on. One tap copies it, and another one changes the language. The bot remembers the language of each site:
+
+> Ваш сайт kvitka-shop.example знову працює. Він не відповідав 44 хвилини, сьогодні з 03:12 до 03:56. Ми й далі стежимо за ним.
 
 If a whole server stops, you get one message about all its sites, not one for each of them:
 
@@ -187,6 +191,7 @@ GET    /api/v1/incidents
 POST   /api/v1/incidents/{id}/acknowledgement
 DELETE /api/v1/incidents/{id}/acknowledgement
 GET    /api/v1/monitors/{id}/incidents
+GET    /api/v1/monitors/{id}/note
 GET    /api/v1/overview
 GET    /api/v1/report
 ```

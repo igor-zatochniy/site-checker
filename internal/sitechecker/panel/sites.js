@@ -2,10 +2,10 @@ import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
 import { QUARTER, state, changed, refresh, checkNow, forgetDay, inParallel, statusOf, takenBy, threshold, isLate, memory, onDesktop, noResult } from './store.js';
-import { bars, closeButton, copyAndSay, hidden, icons, offer, openDialog, say, shell } from './parts.js';
+import { bars, closeButton, hidden, icons, offer, openDialog, say, shell } from './parts.js';
 import { connected, openAlerts, trouble } from './alerts.js';
 import { absencesSince, absentText, coverage, dayAxis, dayOf, outagesSince, share, sharedDay, siteDay } from './day.js';
-import { clientNote } from './note.js';
+import { openNote } from './note.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
@@ -137,7 +137,7 @@ function downBanner(down) {
       actions: [
         lead ? h('button', { type: 'button', class: 'button dark', onClick: () => take(free) }, 'I am on it') : null,
         single ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: first.monitor.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the site', hidden(' in a new tab')) : null,
-        single ? h('button', { type: 'button', class: 'button line', onClick: () => copyNote(first) }, 'Copy a note for the client') : null,
+        single ? h('button', { type: 'button', class: 'button line', onClick: () => openNote(first.monitor) }, 'Note for the client') : null,
         h('button', { type: 'button', class: 'button line', onClick: () => check(down) }, down.some((row) => row.busy) ? 'Checking' : 'Check now'),
       ],
       aside: h('div', { class: 'timer', role: 'timer', 'aria-label': `Down for ${format.duration(Date.now() - since)}` }, h('span', { 'data-since': String(+since), 'aria-hidden': 'true' }, format.stopwatch(Date.now() - since))),
@@ -176,8 +176,6 @@ export async function take(targets, reload = refresh) {
     },
   });
 }
-
-const copyNote = (row, outage) => copyAndSay(clientNote(row, outage), 'The note is copied. Paste it into a chat or an email.');
 
 // The last 24 hours in one or two sentences.
 function recap(all) {
@@ -410,7 +408,7 @@ function tableRow(row, everyShown) {
       h('input', { type: 'checkbox', checked: list.picked.has(row.id), onChange: (event) => { if (event.target.checked) list.picked.add(row.id); else list.picked.delete(row.id); changed(); } }))),
     h('td', { role: 'cell', class: 'c-status' }, h('span', { class: `status status-${row.status}`, title: LABELS[row.status] }, icons[row.status](), hidden(LABELS[row.status]))),
     h('th', { scope: 'row', role: 'rowheader', class: 'c-site' }, h('a', { href: `/sites/${row.id}` }, row.name),
-      row.news ? h('div', { class: 'news' }, h('span', {}, row.news.text), row.news.outage ? h('button', { type: 'button', class: 'link', onClick: () => copyNote(row, row.news.outage) }, 'Copy a note for the client') : null) : null),
+      row.news ? h('div', { class: 'news' }, h('span', {}, row.news.text), row.news.outage ? h('button', { type: 'button', class: 'link', onClick: () => openNote(row.monitor) }, 'Note for the client') : null) : null),
     h('td', { role: 'cell', class: 'c-bars' }, siteDay(row.id, row.name)),
     h('td', { role: 'cell', class: 'c-answer' }, answer(row)),
     h('td', { role: 'cell', class: 'c-uptime' }, h('span', { class: 'small-label' }, 'Uptime '), format.percent(row.stats)),
@@ -487,7 +485,7 @@ function oneSite(row) {
         h('div', { class: 'section-head' }, h('h2', { id: 'one-title' }, 'Last 24 hours'),
           h('div', { class: 'one-actions' },
             row.status === 'down' ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => check([row]) }, row.busy ? 'Checking' : 'Check now'),
-            row.status === 'down' ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => copyNote(row, row.news?.outage) }, 'Copy a note for the client'),
+            row.status === 'down' ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => openNote(row.monitor) }, 'Note for the client'),
             h('a', { class: 'button small quiet', href: `/sites/${row.id}` }, 'History and settings'))),
         dayLog(row, from, now, buckets, outages)),
       computerQuestion()),

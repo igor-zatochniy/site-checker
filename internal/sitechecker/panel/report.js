@@ -3,7 +3,8 @@ import { api } from './api.js';
 import * as format from './format.js';
 import { changed, memory, state, threshold } from './store.js';
 import { copyAndSay, logo, offer, shell } from './parts.js';
-import { absencesSince, coverage, share } from './day.js';
+import { absencesSince, coverage } from './day.js';
+import { languageChoice, languageOf, likelyLanguage, reasonIn } from './languages.js';
 
 const PROJECT_URL = 'https://github.com/igor-zatochniy/site-checker';
 
@@ -21,7 +22,8 @@ const PERIODS = [
 
 const report = {
   period: 'week', chosen: null, client: '', agency: memory.get('agency') || '', signature: memory.get('signature') !== 'off',
-  data: null, failed: false, version: 0, search: null,
+  // The language that a person chose for this report.
+  language: null, data: null, failed: false, version: 0, search: null,
 };
 
 export async function load() {
@@ -44,6 +46,7 @@ function start(search) {
   report.search = search;
   const ids = new URLSearchParams(search).get('sites')?.split(',').filter(Boolean);
   report.chosen = ids?.length ? new Set(ids) : null;
+  report.language = null;
   report.data = null;
   load();
 }
@@ -77,73 +80,57 @@ function findings({ from, to, items, absences }) {
 
 const isNight = (date) => date.getHours() >= 22 || date.getHours() < 7;
 const SLOW = 1000;
-
 const WHOLE = 0.99;
 
-function headline({ checked, fell, covered }) {
-  const total = checked.length;
-  if (!fell.length && covered < WHOLE) return total === 1 ? 'Your site was up at every check' : 'Your sites were up at every check';
-  if (total === 1) return fell.length ? `Your site was down for ${format.duration(fell[0].down)}` : 'Your site stayed up';
-  if (!fell.length) return `All ${total <= 10 ? format.word(total).toLowerCase() : format.number(total)} of your sites stayed up`;
-  if (fell.length === total) return 'Every one of your sites went down';
-  return `${format.word(fell.length)} of your ${total <= 10 ? format.word(total).toLowerCase() : format.number(total)} sites went down`;
+const answerTime = (site) => site?.stats.average_latency_ms || 0;
+const covered = (t, found) => (found.covered < WHOLE ? ` ${t.covered(t.share(found.covered))}` : '');
+
+function headline(t, { checked, fell, covered: part }) {
+  if (!fell.length) return part < WHOLE ? t.upWhenChecked(checked.length) : t.stayedUp(checked.length);
+  return checked.length === 1 ? t.siteDown(t.duration(fell[0].down)) : t.sitesDown(fell.length, checked.length);
 }
 
-const lead = (found) => `${story(found)}${found.covered < WHOLE ? ` The checks were running ${share(found.covered)} of the time.` : ''}`;
+const lead = (t, found) => story(t, found) + covered(t, found);
 
-function story({ checks, checked, failures, fell, slowest }) {
-  if (!fell.length) {
-    const slow = slowest?.stats.average_latency_ms > SLOW;
-    const tail = checked.length === 1 ? `The site ${slow ? 'is slow enough to fix now' : 'also answered fast'}.` : slow ? 'One site is slow enough to fix now.' : 'Every site also answered fast.';
-    return failures ? `${format.number(checks)} checks. ${failures === 1 ? 'One failed, and the site was back right away.' : `${format.number(failures)} failed, and each time the site was back right away.`}` : `${format.number(checks)} checks and not one failure. ${tail}`;
-  }
+function story(t, { checks, checked, failures, fell, slowest }) {
+  if (!fell.length) return failures ? t.someFailures(checks, failures) : `${t.noFailures(checks)} ${t.speed(checked.length, answerTime(slowest) > SLOW)}`;
   const longest = fell.flatMap((site) => site.outages).sort((a, b) => b.span - a.span)[0];
-  const total = fell.reduce((sum, site) => sum + site.down, 0);
-  const began = `${isNight(longest.start) ? 'at night, ' : ''}${format.when(longest.start)}`;
-  return fell.length === 1 && fell[0].outages.length === 1
-    ? `It happened ${began}. The other checks went well.`
-    : `${format.sentence(format.duration(total))} in total. The longest outage began ${began}.`;
+  // A client may read the report days later, so it names no "today".
+  const when = t.when(longest.start);
+  const began = isNight(longest.start) ? t.atNight(when) : when;
+  return fell.length === 1 && fell[0].outages.length === 1 ? t.oneOutage(began) : t.outages(t.duration(fell.reduce((sum, site) => sum + site.down, 0)), began);
 }
 
-function advice({ fell, slowest }) {
+function advice(t, { fell, slowest }) {
   const items = fell.slice(0, 3).map((site) => {
     const { start, reason } = site.outages[0];
-    const at = `${format.weekday(start)} at ${format.clock(start)}`;
-    switch (reason.kind) {
-      case 'busy': return `Check the hosting limits of ${site.name}. ${reason.short} means the server was busy or in maintenance.`;
-      case 'broken': return `Look at the error log of ${site.name} for ${at}. ${reason.short} is an error in the site itself.`;
-      case 'missing': return `Restore the page ${site.name} or redirect it to a new address.`;
-      case 'denied': return `Check the firewall of ${site.name}. It turned the checks away and could do the same to visitors.`;
-      case 'certificate': return `Renew the HTTPS certificate of ${site.name} and turn on automatic renewal.`;
-      case 'domain': return `Check when the domain of ${site.name} expires and who manages its DNS.`;
-      default: return `Ask the host of ${site.name} whether a backup or an update ran on ${at}.`;
-    }
+    return (t.advice[reason.kind] || t.advice.other)(site.name, t.when(start), reasonIn(t, reason));
   });
-  if (slowest?.stats.average_latency_ms > SLOW) items.push(`Speed up ${slowest.name}. It takes ${format.milliseconds(slowest.stats.average_latency_ms)} to answer on average.`);
-  return items.length ? items : ['Nothing urgent. Keep the checks running: a quiet period says little about the next one.'];
+  if (answerTime(slowest) > SLOW) items.push(t.advice.slow(slowest.name, t.milliseconds(answerTime(slowest))));
+  return items.length ? items : [t.advice.nothing];
 }
 
 // Takes the texts from the sheet, because a person may have edited them.
-function plainText(found, period) {
+function plainText(t, found, period) {
   const text = (selector) => document.querySelector(`.sheet ${selector}`).innerText.trim();
   return [
-    `${text('h1')}, ${period}.`,
+    `${text('h1')}, ${period.replace(/\.$/, '')}.`,
     text('.sheet-lead'),
     '',
-    ...found.fell.slice(0, 5).map((site) => `${site.name}: down for ${format.duration(site.down)}, uptime ${format.percent(site.stats)}`),
+    ...found.fell.slice(0, 5).map((site) => t.line(site.name, t.duration(site.down), t.percent(site.stats))),
     ...(found.fell.length ? [''] : []),
-    'What I would do next:',
+    `${t.next}:`,
     ...text('.sheet-next [contenteditable]').split(/\n+/).map((item, index) => `${index + 1}. ${item}`),
   ].join('\n');
 }
 
 // A site added last week has no checks from last month. The report names the
 // days that were really covered.
-function coveredPeriod({ from, to, items }) {
+function coveredPeriod(t, { from, to, items }) {
   const covered = items.map(({ buckets }) => buckets.findIndex((bucket) => bucket.checks_total)).filter((index) => index >= 0);
   const width = items.length ? (to - from) / items[0].buckets.length : 0;
   const start = covered.length ? new Date(+from + Math.min(...covered) * width) : from;
-  return format.period(start, new Date(to - 1));
+  return t.period(start, new Date(to - 1));
 }
 
 // The sheet that the client sees
@@ -154,22 +141,22 @@ const editable = (label, ...children) => h('div', {
   onInput: (event) => { event.currentTarget.viewEdited = true; },
 }, ...children);
 
-function highlights(found) {
+function highlights(t, found) {
   const card = (kind, big, name, text) => h('div', { class: `sheet-card ${kind}` }, h('strong', { class: 'sheet-big' }, big), h('strong', {}, name), h('span', {}, text));
   if (found.fell.length) {
     return found.fell.slice(0, 2).map((site, index) => {
       const outage = site.outages[0];
-      const times = `${format.weekday(outage.start)}, ${format.day(outage.start)}, ${format.clock(outage.start)}${outage.end ? ` to ${format.clock(outage.end)}` : ', not over yet'}`;
-      return card(index ? 'is-soft' : 'is-strong', format.sentence(format.duration(site.down)), site.name, `${times}. ${outage.reason.short}${site.outages.length > 1 ? `. ${site.outages.length} outages in total` : ''}`);
+      const times = t.times(t.weekday(outage.start), t.day(outage.start), t.clock(outage.start), outage.end && t.clock(outage.end));
+      return card(index ? 'is-soft' : 'is-strong', format.sentence(t.duration(site.down)), site.name, [format.sentence(times), reasonIn(t, outage.reason), site.outages.length > 1 ? t.inTotal(site.outages.length) : null].filter(Boolean).join('. '));
     });
   }
   if (found.checked.length === 1) {
     const [{ name, stats }] = found.checked;
-    return [card('is-calm', format.percent(stats), name, 'Uptime'), card('is-calm', format.milliseconds(stats.average_latency_ms), name, 'Average answer')];
+    return [card('is-calm', t.percent(stats), name, t.uptime), card('is-calm', t.milliseconds(stats.average_latency_ms), name, t.averageAnswer)];
   }
   return [
-    found.slowest ? card(found.slowest.stats.average_latency_ms > SLOW ? 'is-soft' : 'is-calm', format.milliseconds(found.slowest.stats.average_latency_ms), found.slowest.name, 'The slowest on average') : null,
-    found.fastest ? card('is-calm', format.milliseconds(found.fastest.stats.average_latency_ms), found.fastest.name, 'The fastest on average') : null,
+    found.slowest ? card(answerTime(found.slowest) > SLOW ? 'is-soft' : 'is-calm', t.milliseconds(answerTime(found.slowest)), found.slowest.name, t.slowest) : null,
+    found.fastest ? card('is-calm', t.milliseconds(answerTime(found.fastest)), found.fastest.name, t.fastest) : null,
   ];
 }
 
@@ -181,32 +168,31 @@ function strip(buckets) {
   })));
 }
 
-function axis({ from, to }) {
+function axis(t, { from, to }) {
   const days = Math.round((to - from) / format.DAY);
-  if (days > 7) return h('span', { class: 'axis' }, h('span', {}, format.day(from)), h('span', {}, format.day(new Date(to - 1))));
-  return h('span', { class: 'axis' }, Array.from({ length: days }, (_, index) => h('span', {}, format.weekday(new Date(+from + (index + 0.5) * format.DAY)).slice(0, 3))));
+  if (days > 7) return h('span', { class: 'axis' }, h('span', {}, t.day(from)), h('span', {}, t.day(new Date(to - 1))));
+  return h('span', { class: 'axis' }, Array.from({ length: days }, (_, index) => h('span', {}, t.shortWeekday(new Date(+from + (index + 0.5) * format.DAY)))));
 }
 
-function sheet(data, found, period) {
-  const key = `${report.version}`;
-  return h('article', { class: 'sheet', 'aria-label': 'Report preview', key },
+function sheet(t, data, found, period) {
+  return h('article', { class: 'sheet', 'aria-label': 'Report preview', lang: t.code, key: `${report.version}${t.code}` },
     h('header', { class: 'sheet-head' },
-      h('strong', { class: 'sheet-agency' }, report.agency || 'Website report'),
+      h('strong', { class: 'sheet-agency' }, report.agency || t.title),
       h('span', {}, report.client ? `${report.client}, ${period}` : period)),
-    h('h1', {}, editable('Headline', headline(found))),
-    h('div', { class: 'sheet-lead' }, editable('Summary', lead(found))),
-    h('div', { class: 'sheet-cards' }, highlights(found)),
+    h('h1', {}, editable('Headline', headline(t, found))),
+    h('div', { class: 'sheet-lead' }, editable('Summary', lead(t, found))),
+    h('div', { class: 'sheet-cards' }, highlights(t, found)),
     h('table', { class: 'sheet-table' },
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Site'), h('th', { scope: 'col', class: 'sheet-strip' }, axis(data)), h('th', { scope: 'col', class: 'right' }, 'Uptime'), h('th', { scope: 'col', class: 'right' }, 'Average'))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, t.site), h('th', { scope: 'col', class: 'sheet-strip' }, axis(t, data)), h('th', { scope: 'col', class: 'right' }, t.uptime), h('th', { scope: 'col', class: 'right' }, t.average))),
       h('tbody', {}, found.sites.map(({ id, name, stats, buckets }) => h('tr', { key: id },
         h('th', { scope: 'row' }, name), h('td', { class: 'sheet-strip' }, strip(buckets)),
-        h('td', { class: 'right' }, format.percent(stats)),
-        h('td', { class: 'right' }, stats.checks_total > stats.failed_checks ? format.milliseconds(stats.average_latency_ms) : 'No data'))))),
-    h('section', { class: 'sheet-next' }, h('h2', {}, 'What I would do next'),
-      editable('Next steps', h('ol', {}, advice(found).map((item) => h('li', {}, item))))),
+        h('td', { class: 'right' }, t.percent(stats)),
+        h('td', { class: 'right' }, stats.checks_total > stats.failed_checks ? t.milliseconds(stats.average_latency_ms) : t.noData))))),
+    h('section', { class: 'sheet-next' }, h('h2', {}, t.next),
+      editable('Next steps', h('ol', {}, advice(t, found).map((item) => h('li', {}, item))))),
     h('footer', { class: 'sheet-foot' },
-      h('span', {}, `${format.number(found.checks)} checks, ${period}.${found.covered < WHOLE ? ` Checked ${share(found.covered)} of the time.` : ''}`),
-      report.signature ? h('a', { href: PROJECT_URL, target: '_blank', rel: 'noopener' }, logo(), 'Checked with Site Checker') : null));
+      h('span', {}, t.checksIn(found.checks, period) + covered(t, found)),
+      report.signature ? h('a', { href: PROJECT_URL, target: '_blank', rel: 'noopener' }, logo(), t.signature) : null));
 }
 
 // Controls
@@ -229,7 +215,7 @@ function markSent() {
   changed();
 }
 
-function controls(found, period) {
+function controls(t, found, period) {
   const text = (id, label, name, placeholder) => h('div', { class: 'field' }, h('label', { for: id }, label),
     h('input', { id, value: report[name], placeholder, onInput: (event) => { report[name] = event.target.value; if (name === 'agency') memory.set('agency', report.agency); changed(); } }));
   return h('aside', { class: 'panel report-controls', 'aria-label': 'Report settings' },
@@ -238,26 +224,34 @@ function controls(found, period) {
       h('div', { class: 'choices is-column' }, PERIODS.map(({ id, label }) => h('label', { class: 'choice' },
         h('input', { type: 'radio', name: 'period', checked: report.period === id, onChange: () => { report.period = id; load(); } }), h('span', {}, label))))),
     h('div', { class: 'field' }, h('span', { class: 'label' }, 'Sites'), sitePicker()),
+    languageChoice(t.code, (code) => { report.language = code; changed(); }),
     text('client', 'Client', 'client', 'Kvitka Shop'),
     text('agency', 'Your name or agency', 'agency', 'Bright Agency'),
     h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: report.signature, onChange: (event) => { report.signature = event.target.checked; memory.set('signature', report.signature ? 'on' : 'off'); changed(); } }),
       h('span', {}, 'Mention Site Checker at the bottom')),
     found?.checked.length ? h('div', { class: 'report-actions' },
       h('button', { type: 'button', class: 'button big', onClick: () => { markSent(); window.print(); } }, 'Save as PDF'),
-      h('button', { type: 'button', class: 'button quiet', onClick: () => { markSent(); copyAndSay(plainText(found, period), 'The summary is copied. Paste it into a chat or an email.'); } }, 'Copy as a message')) : null,
+      h('button', { type: 'button', class: 'button quiet', onClick: () => { markSent(); copyAndSay(plainText(t, found, period), 'The summary is copied. Paste it into a chat or an email.'); } }, 'Copy as a message')) : null,
     h('p', { class: 'hint' }, 'Click the headline, the summary or the next steps in the report to edit them.'));
+}
+
+// One client has one language. Sites with different ones say nothing.
+function languageOfSites(items = []) {
+  const chosen = new Set(items.map(({ monitor }) => monitor.client_language).filter(Boolean));
+  return chosen.size === 1 ? [...chosen][0] : null;
 }
 
 export function reportView(search) {
   if (report.search !== search) start(search);
   const { data } = report;
   const found = data && findings(data);
-  const period = data ? coveredPeriod(data) : '';
+  const t = languageOf(report.language) || likelyLanguage(languageOfSites(data?.items));
+  const period = data ? coveredPeriod(t, data) : '';
   const preview = !data ? h('p', { class: 'loading' }, report.failed ? 'The report did not load. Choose the period again to retry.' : 'Building the report')
-    : found.checked.length ? sheet(data, found, period)
+    : found.checked.length ? sheet(t, data, found, period)
       : h('div', { class: 'nothing' }, h('p', {}, data.items.length ? 'No checks in this period yet. Choose another period, or come back when the sites have some history.' : 'Add your first site, and its report appears here.'), h('a', { class: 'button', href: '/' }, 'Go to the sites'));
   return shell('Report', [
-    h('div', { class: 'report' }, controls(found, period), h('div', { class: 'report-preview' }, preview)),
+    h('div', { class: 'report' }, controls(t, found, period), h('div', { class: 'report-preview' }, preview)),
     found?.checked.length ? offer({
       name: 'reports',
       title: 'Reports that send themselves',

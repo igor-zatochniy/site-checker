@@ -273,8 +273,12 @@ func TestTelegramGroupCard(t *testing.T) {
 		if card.text != test.text || card.banner != test.banner || card.count != 2 {
 			t.Errorf("%s:\n got %s %d %s\nwant %s 2 %s", name, card.banner, card.count, card.text, test.banner, test.text)
 		}
-		if hasAction := card.action != nil; hasAction == (test.banner == telegramBannerUp) || len(card.buttons) != 1 {
-			t.Errorf("%s: buttons = %+v, %+v", name, card.action, card.buttons)
+		actions := 2 // "I am on it" and the note
+		if test.banner == telegramBannerUp {
+			actions = 1
+		}
+		if len(card.actions) != actions || card.actions[actions-1].CallbackData != telegramCommandNote || len(card.buttons) != 1 {
+			t.Errorf("%s: buttons = %+v, %+v", name, card.actions, card.buttons)
 		}
 	}
 
@@ -308,7 +312,7 @@ func TestTelegramSenderTellsAboutTheNextReminder(t *testing.T) {
 	if !strings.Contains(message.Text, "is still down") || !strings.HasSuffix(message.Text, "\nThe next reminder comes in 40 minutes.") {
 		t.Fatalf("text = %q", message.Text)
 	}
-	if rows := message.ReplyMarkup.Rows; len(rows) != 2 || rows[0][0] != telegramTakeButton || rows[1][0].Text != "See what happened" || rows[1][0].Style != "" {
+	if rows := message.ReplyMarkup.Rows; len(rows) != 3 || rows[0][0] != telegramTakeButton || rows[1][0].Text != "Note for the client" || rows[2][0].Text != "See what happened" || rows[2][0].Style != "" {
 		t.Fatalf("buttons = %+v", rows)
 	}
 }

@@ -131,9 +131,7 @@ func (r *PostgresMonitorRepository) Report(ctx context.Context, query ReportQuer
 
 	// A nil slice becomes SQL NULL, which selects every monitor.
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		SELECT `+monitorColumns+`
 		FROM monitors
 		WHERE $1::text[] IS NULL OR id = ANY($1)
 		ORDER BY created_at, id

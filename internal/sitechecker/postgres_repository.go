@@ -81,15 +81,13 @@ func (r *PostgresMonitorRepository) Create(ctx context.Context, input MonitorInp
 		)
 		INSERT INTO monitors (
 			id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at
+			status, enabled, client_language, next_check_at, created_at, updated_at
 		)
-		SELECT $1, $2, $3, $4, $5, $6, $7, db_clock.now, db_clock.now, db_clock.now
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, db_clock.now, db_clock.now, db_clock.now
 		FROM db_clock
-		RETURNING id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		RETURNING `+monitorColumns+`
 	`, monitor.ID, monitor.URL, monitor.IntervalSeconds, monitor.TimeoutSeconds, monitor.ExpectedStatus,
-		monitor.Status, monitor.Enabled)
+		monitor.Status, monitor.Enabled, input.ClientLanguage)
 
 	created, err := scanMonitor(row)
 	if isUniqueViolation(err) {
@@ -107,9 +105,7 @@ func (r *PostgresMonitorRepository) List(ctx context.Context, offset, limit int)
 	}
 
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		SELECT `+monitorColumns+`
 		FROM monitors
 		ORDER BY created_at, id
 		OFFSET $1 LIMIT $2
@@ -127,9 +123,7 @@ func (r *PostgresMonitorRepository) Get(ctx context.Context, id string) (Monitor
 	ctx, cancel := r.operationContext(ctx)
 	defer cancel()
 	monitor, err := scanMonitor(r.pool.QueryRow(ctx, `
-		SELECT id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		SELECT `+monitorColumns+`
 		FROM monitors
 		WHERE id = $1
 	`, id))
@@ -149,9 +143,7 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 	defer rollbackTransaction(ctx, tx)
 
 	current, err := scanMonitor(tx.QueryRow(ctx, `
-		SELECT id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		SELECT `+monitorColumns+`
 		FROM monitors
 		WHERE id = $1
 		FOR UPDATE
@@ -179,12 +171,16 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 	if patch.Enabled != nil {
 		updated.Enabled = *patch.Enabled
 	}
+	if patch.ClientLanguage != nil {
+		updated.ClientLanguage = *patch.ClientLanguage
+	}
 	if err := validateMonitorInput(MonitorInput{
 		URL:             updated.URL,
 		IntervalSeconds: updated.IntervalSeconds,
 		TimeoutSeconds:  updated.TimeoutSeconds,
 		ExpectedStatus:  updated.ExpectedStatus,
 		Enabled:         &updated.Enabled,
+		ClientLanguage:  updated.ClientLanguage,
 	}, r.policy); err != nil {
 		return Monitor{}, err
 	}
@@ -223,16 +219,15 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 			enabled = $7,
 			next_check_at = $8,
 			updated_at = $9,
+			client_language = $11,
 			last_status_code = CASE WHEN $10 THEN NULL ELSE last_status_code END,
 			last_latency_ms = CASE WHEN $10 THEN NULL ELSE last_latency_ms END,
 			last_checked_at = CASE WHEN $10 THEN NULL ELSE last_checked_at END,
 			last_error = CASE WHEN $10 THEN '' ELSE last_error END
 		WHERE id = $1
-		RETURNING id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		RETURNING `+monitorColumns+`
 	`, id, updated.URL, updated.IntervalSeconds, updated.TimeoutSeconds, updated.ExpectedStatus,
-		updated.Status, updated.Enabled, updated.NextCheckAt, updated.UpdatedAt, checkSemanticsChanged)
+		updated.Status, updated.Enabled, updated.NextCheckAt, updated.UpdatedAt, checkSemanticsChanged, updated.ClientLanguage)
 
 	monitor, err := scanMonitor(row)
 	if isUniqueViolation(err) {
@@ -915,9 +910,7 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 			END,
 			updated_at = $5::timestamptz
 		WHERE id = $1
-		RETURNING id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error
+		RETURNING `+monitorColumns+`
 	`, record.MonitorID, record.StatusCode, record.LatencyMS, record.Error, updatedAt, kind))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Monitor{}, ErrMonitorNotFound
@@ -1387,6 +1380,11 @@ func scanCheckJobs(rows pgx.Rows) ([]CheckJobRecord, error) {
 	return jobs, rows.Err()
 }
 
+// monitorColumns are what scanMonitor reads.
+const monitorColumns = `id, url, interval_seconds, timeout_seconds, expected_status,
+			status, enabled, next_check_at, created_at, updated_at,
+			last_status_code, last_latency_ms, last_checked_at, last_error, client_language`
+
 func scanMonitor(row pgxScanner) (Monitor, error) {
 	var (
 		monitor    Monitor
@@ -1410,6 +1408,7 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		&latencyMS,
 		&checkedAt,
 		&lastError,
+		&monitor.ClientLanguage,
 	)
 	if err != nil {
 		return Monitor{}, err

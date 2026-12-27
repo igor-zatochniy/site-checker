@@ -117,9 +117,9 @@ const REASONS = [
 // Turns a technical error into a cause that a client manager understands.
 export function reason(error, statusCode, waitSeconds) {
   const status = Number(/unexpected status(?: code)? (\d{3})/i.exec(error || '')?.[1] || (error ? 0 : statusCode)) || 0;
-  if (status) return { kind: statusKind(status), short: `Status ${status}`, name: STATUS_NAMES[statusKind(status)] };
+  if (status) return { kind: statusKind(status), status, short: `Status ${status}`, name: STATUS_NAMES[statusKind(status)] };
   const known = REASONS.find(({ pattern }) => pattern.test(error || ''));
-  if (known) return { kind: known.kind, short: known.short(error, waitSeconds) };
+  if (known) return { kind: known.kind, wait: waitSeconds, short: known.short(error, waitSeconds) };
   return { kind: 'unknown', short: 'Request failed' };
 }
 

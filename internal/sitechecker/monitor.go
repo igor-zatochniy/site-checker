@@ -60,6 +60,9 @@ type Monitor struct {
 	LastLatencyMS   int64     `json:"last_latency_ms,omitempty"`
 	LastCheckedAt   time.Time `json:"last_checked_at,omitempty"`
 	LastError       string    `json:"last_error,omitempty"`
+	// ClientLanguage is the language of the notes and reports about this site.
+	// It is empty until somebody chooses one.
+	ClientLanguage string `json:"client_language,omitempty"`
 }
 
 type CheckRecord struct {
@@ -155,6 +158,7 @@ type MonitorInput struct {
 	TimeoutSeconds  int    `json:"timeout_seconds"`
 	ExpectedStatus  int    `json:"expected_status"`
 	Enabled         *bool  `json:"enabled,omitempty"`
+	ClientLanguage  string `json:"client_language,omitempty"`
 }
 
 type MonitorPatch struct {
@@ -163,6 +167,7 @@ type MonitorPatch struct {
 	TimeoutSeconds  *int    `json:"timeout_seconds,omitempty"`
 	ExpectedStatus  *int    `json:"expected_status,omitempty"`
 	Enabled         *bool   `json:"enabled,omitempty"`
+	ClientLanguage  *string `json:"client_language,omitempty"`
 }
 
 type MonitorStore struct {
@@ -252,6 +257,7 @@ func (s *MonitorStore) Create(input MonitorInput) (Monitor, error) {
 		NextCheckAt:     now,
 		CreatedAt:       now,
 		UpdatedAt:       now,
+		ClientLanguage:  input.ClientLanguage,
 	}
 
 	s.mu.Lock()
@@ -327,6 +333,9 @@ func (s *MonitorStore) Update(id string, patch MonitorPatch) (Monitor, error) {
 	if patch.Enabled != nil {
 		updated.Enabled = *patch.Enabled
 	}
+	if patch.ClientLanguage != nil {
+		updated.ClientLanguage = *patch.ClientLanguage
+	}
 
 	if err := validateMonitorInput(MonitorInput{
 		URL:             updated.URL,
@@ -334,6 +343,7 @@ func (s *MonitorStore) Update(id string, patch MonitorPatch) (Monitor, error) {
 		TimeoutSeconds:  updated.TimeoutSeconds,
 		ExpectedStatus:  updated.ExpectedStatus,
 		Enabled:         &updated.Enabled,
+		ClientLanguage:  updated.ClientLanguage,
 	}, s.policy); err != nil {
 		return Monitor{}, err
 	}
@@ -1141,6 +1151,9 @@ func validateMonitorInput(input MonitorInput, policy *NetworkPolicy) error {
 	}
 	if input.ExpectedStatus < 100 || input.ExpectedStatus > 599 {
 		return fmt.Errorf("%w: expected_status must be between 100 and 599", ErrInvalidMonitor)
+	}
+	if input.ClientLanguage != "" && languageOf(input.ClientLanguage) == nil {
+		return fmt.Errorf("%w: client_language is not supported", ErrInvalidMonitor)
 	}
 	return nil
 }
