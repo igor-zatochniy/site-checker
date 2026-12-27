@@ -37,6 +37,14 @@ export function troubles(monitor, now = Date.now()) {
       text: `It is valid until ${format.fullDay(certificate)} and should have renewed itself by now, so ask the host why it did not. After that browsers warn visitors away.`,
     });
   }
+  const here = format.time(monitor.only_here_since);
+  if (here && now - here >= 5 * 60_000) {
+    const { short } = format.reason(monitor.only_here_error, 0, monitor.timeout_seconds);
+    found.push({
+      kind: 'here', short: `Only Site Checker cannot open it, since ${format.since(here)}`, title: `Only Site Checker cannot open this site, since ${format.since(here)}`,
+      text: `${short} here, but the site works from other countries, so visitors can use it. The host may block the address of Site Checker, or the network between them has a problem. Meanwhile the checks come from other countries.`,
+    });
+  }
   const slow = format.time(monitor.slow_since);
   if (slow) {
     found.push({

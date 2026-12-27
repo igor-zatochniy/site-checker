@@ -18,3 +18,14 @@ func TestPostgresSiteWatch(t *testing.T) {
 		}
 	})
 }
+
+func TestPostgresOnlyHere(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	repo := publicationTestRepository(t, ctx)
+	assertOnlyHere(t, ctx, repo, func(by time.Duration) {
+		if _, err := repo.pool.Exec(ctx, "UPDATE monitors SET only_here_since = only_here_since - $1::interval", by); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

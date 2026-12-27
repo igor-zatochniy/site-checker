@@ -9,14 +9,14 @@ import (
 
 // watchSite looks for trouble that is not an outage. The usual check of a
 // healthy site needs no query for it.
-func watchSite(ctx context.Context, tx pgx.Tx, monitor Monitor, record CheckRecord, policy AlertPolicy, now time.Time) (Monitor, error) {
+func watchSite(ctx context.Context, tx pgx.Tx, monitor Monitor, record CheckRecord, sent sentWarnings, policy AlertPolicy, now time.Time) (Monitor, error) {
 	var usualLatency int64
 	changedPace := false
 	if monitor.slowTurnPossible(record) {
 		rows, err := tx.Query(ctx, `
 			SELECT latency_ms, recorded_at
 			FROM check_results
-			WHERE monitor_id = $1 AND recorded_at > $2 AND success
+			WHERE monitor_id = $1 AND recorded_at > $2 AND success AND NOT elsewhere
 			ORDER BY recorded_at
 		`, monitor.ID, now.Add(-monitor.slowWindow()))
 		if err != nil {
@@ -36,18 +36,12 @@ func watchSite(ctx context.Context, tx pgx.Tx, monitor Monitor, record CheckReco
 			return Monitor{}, err
 		}
 	}
-	_, certificate := monitor.certificateTrouble(now)
-	_, domain := monitor.domainTrouble(now)
-	if !policy.Enabled || (!certificate && !domain && !changedPace && monitor.SlowSince.IsZero()) {
+	if !policy.Enabled {
 		return monitor, nil
 	}
-
-	var sent sentWarnings
-	if err := tx.QueryRow(ctx, "SELECT sent_warnings FROM monitors WHERE id = $1", monitor.ID).Scan(&sent); err != nil {
-		return Monitor{}, err
-	}
-	warnings := warnAboutSite(monitor, usualLatency, &sent, now)
-	if len(warnings) == 0 {
+	before := sent
+	warnings := warnAboutSite(monitor, record, usualLatency, &sent, now)
+	if sent == before {
 		return monitor, nil
 	}
 	for _, warning := range warnings {

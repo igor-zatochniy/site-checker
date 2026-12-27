@@ -41,6 +41,8 @@ const (
 	defaultAlertRetryInitial         = time.Second
 	defaultAlertRetryMax             = 5 * time.Minute
 	defaultUserAgent                 = "site-checker"
+	defaultOtherPlaces               = "UA,DE,PL"
+	maxOtherPlaces                   = 10
 	defaultQueueBufferSize           = 1000
 	defaultQueuePrefetch             = 10
 	defaultMaxJobAttempts            = 3
@@ -132,6 +134,8 @@ type Config struct {
 	DailyCopies               bool
 	DailyCopiesPassword       string
 	DomainLookups             bool
+	OtherPlaces               []string
+	GlobalpingToken           string
 }
 
 // AlertChannels lists where alerts go. An empty list means that nobody gets
@@ -286,6 +290,8 @@ func LoadConfig() (Config, error) {
 	}
 
 	cfg.DomainLookups = envBool("DOMAIN_LOOKUPS", true, &errs)
+	cfg.OtherPlaces = envCountries("OTHER_PLACES", defaultOtherPlaces, &errs)
+	cfg.GlobalpingToken = envString("GLOBALPING_TOKEN", "")
 
 	statusPolicy, err := ParseStatusPolicy(envString("EXPECTED_STATUS", defaultExpectedStatus))
 	if err != nil {
@@ -432,6 +438,30 @@ func validateContactURL(raw string) error {
 		return errors.New("must be an https:// or mailto: address")
 	}
 	return nil
+}
+
+// envCountries reads two-letter codes such as "UA,DE,PL". The word "off" means
+// that nobody else is asked.
+func envCountries(name, fallback string, errs *[]error) []string {
+	text := envString(name, fallback)
+	if strings.EqualFold(text, "off") {
+		return nil
+	}
+	var countries []string
+	for code := range strings.SplitSeq(text, ",") {
+		code = strings.ToUpper(strings.TrimSpace(code))
+		if len(code) != 2 || strings.Trim(code, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") != "" {
+			*errs = append(*errs, fmt.Errorf("%s must be a list of countries such as %s, or off", name, defaultOtherPlaces))
+			return nil
+		}
+		if !slices.Contains(countries, code) {
+			countries = append(countries, code)
+		}
+	}
+	if len(countries) > maxOtherPlaces {
+		*errs = append(*errs, fmt.Errorf("%s must not name more than %d countries", name, maxOtherPlaces))
+	}
+	return countries
 }
 
 func minimumCheckLeaseTimeout(databaseOperationTimeout, rabbitMQPublishTimeout time.Duration) time.Duration {

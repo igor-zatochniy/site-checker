@@ -46,6 +46,8 @@ type PanelSettings struct {
 	Copies *PanelCopies `json:"copies,omitempty"`
 	// Heartbeat is set if another service can watch this server.
 	Heartbeat *HeartbeatStatus `json:"heartbeat,omitempty"`
+	// OtherPlaces tells that the program can ask other countries about a site.
+	OtherPlaces bool `json:"other_places,omitempty"`
 }
 
 type PanelCopies struct {
@@ -106,6 +108,7 @@ func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 			settings.Copies.Daily = &status
 		}
 	}
+	settings.OtherPlaces = h.otherPlaces != nil
 	if h.heartbeat != nil {
 		status := h.heartbeat.Status()
 		settings.Heartbeat = &status

@@ -36,6 +36,7 @@ type APIHandler struct {
 	keeper         *DataKeeper
 	dailyCopies    *DailyCopies
 	heartbeat      *Heartbeat
+	otherPlaces    *OtherPlaces
 	wrongKeys      chan struct{}
 	wrongKeyPause  time.Duration
 }
@@ -79,6 +80,12 @@ func (h *APIHandler) SetAlertSettings(settings *AlertSettings) {
 	h.alertSettings = settings
 }
 
+// SetOtherPlaces lets the panel ask other countries about a site. Nil turns it
+// off.
+func (h *APIHandler) SetOtherPlaces(places *OtherPlaces) {
+	h.otherPlaces = places
+}
+
 // SetTelegramClient lets the panel find the chat ID for a new bot.
 func (h *APIHandler) SetTelegramClient(client *TelegramClient) {
 	h.telegram = client
@@ -92,6 +99,7 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/monitors/{id}", h.requireAPIKey(h.withRequestTimeout(h.deleteMonitor)))
 	mux.HandleFunc("GET /api/v1/monitors/{id}/checks", h.requireAPIKey(h.withRequestTimeout(h.listChecks)))
 	mux.HandleFunc("POST /api/v1/monitors/{id}/check", h.requireAPIKey(h.withRequestTimeout(h.runManualCheck)))
+	mux.HandleFunc("POST /api/v1/monitors/{id}/elsewhere", h.requireAPIKey(h.withRequestTimeout(h.askOtherPlaces)))
 	mux.HandleFunc("GET /api/v1/monitors/{id}/stats", h.requireAPIKey(h.withRequestTimeout(h.getStats)))
 	mux.HandleFunc("GET /api/v1/incidents", h.requireAPIKey(h.withRequestTimeout(h.listIncidents)))
 	mux.HandleFunc("POST /api/v1/incidents/{id}/acknowledgement", h.requireAPIKey(h.withRequestTimeout(h.acknowledgeIncident)))
@@ -218,6 +226,29 @@ func (h *APIHandler) listChecks(w http.ResponseWriter, r *http.Request) {
 		"offset": offset,
 		"limit":  limit,
 	})
+}
+
+// askOtherPlaces changes nothing in the history: it only answers how the site
+// looks from other countries at this moment.
+func (h *APIHandler) askOtherPlaces(w http.ResponseWriter, r *http.Request) {
+	monitor, err := h.service.Get(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeStoreError(w, r, err)
+		return
+	}
+	places, err := h.otherPlaces.Ask(r.Context(), monitor.URL, monitor.ExpectedStatus, time.Duration(monitor.TimeoutSeconds)*time.Second)
+	switch {
+	case errors.Is(err, errPlacesPrivate):
+		h.writeRequestError(w, r, http.StatusUnprocessableEntity, "other_places_private", err.Error(), err)
+	case errors.Is(err, errPlacesNeedKey):
+		h.writeRequestError(w, r, http.StatusServiceUnavailable, "other_places_need_key", err.Error(), err)
+	case errors.Is(err, errPlacesQuiet):
+		h.writeRequestError(w, r, http.StatusServiceUnavailable, "other_places_busy", err.Error(), err)
+	case err != nil:
+		h.writeRequestError(w, r, http.StatusServiceUnavailable, "other_places_unavailable", "other places did not answer", err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"places": places})
+	}
 }
 
 func (h *APIHandler) runManualCheck(w http.ResponseWriter, r *http.Request) {

@@ -10,6 +10,7 @@ import { languageOf } from './languages.js';
 import { absencesSince, coverage, share } from './day.js';
 import { loadSpeed, speedView } from './speed.js';
 import { troubles } from './trouble.js';
+import { fromElsewhere, openPlaces } from './places.js';
 
 const CHART = 60;
 const PAGE = 100;
@@ -63,6 +64,7 @@ function summary(status, monitor, incident) {
   if (status === 'paused') return 'No checks and no messages until you resume them';
   if (isLate(monitor)) return `${last ? `The last result came ${format.when(last)}` : 'No results so far'}. Restart Site Checker${onDesktop() ? '' : ' on the server'}`;
   if (status === 'new' || !last) return 'The result arrives in a few seconds';
+  if (status === 'up' && format.time(monitor.only_here_since)) return `Answered other countries in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   if (status === 'up') return `Answered in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   const { short } = format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds);
   const alerted = format.time(incident.last_alerted_at);
@@ -214,7 +216,7 @@ function chart(status, monitor, text) {
   const points = page.checks.slice(0, CHART).reverse();
   if (!points.length) return h('div', { class: 'chart' });
   const pointed = page.pointed === null ? null : points[Math.min(page.pointed, points.length - 1)];
-  const said = (check) => `${format.since(format.time(check.checked_at))}, ${check.success ? `answered in ${format.milliseconds(check.latency_ms)}` : reasonOf(check, monitor).short.toLowerCase()}`;
+  const said = (check) => `${format.since(format.time(check.checked_at))}, ${check.success ? `answered ${check.elsewhere ? 'elsewhere ' : ''}in ${format.milliseconds(check.latency_ms)}` : reasonOf(check, monitor).short.toLowerCase()}`;
   const point = (index) => { if (page.pointed !== index) { page.pointed = index; changed(); } };
   return [
     h('div', { class: 'chart-head' }, h('strong', {}, pointed ? said(pointed) : text), h('span', {}, `Last ${format.plural(points.length, 'check')}`)),
@@ -281,7 +283,7 @@ function latest(monitor) {
       h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Time'), h('th', { scope: 'col' }, 'Result'), h('th', { scope: 'col', class: 'right' }, 'Status'), h('th', { scope: 'col', class: 'right' }, 'Took'))),
       h('tbody', {}, shown.map((check) => h('tr', { key: check.id, class: check.success ? null : 'is-bad' },
         h('th', { scope: 'row' }, format.moment(format.time(check.checked_at)).replace(/^Today, /, '')),
-        h('td', {}, h('span', { class: `status status-${check.success ? 'up' : 'down'}` }, check.success ? icons.up() : icons.down(), check.success ? 'Answered' : reasonOf(check, monitor).name || reasonOf(check, monitor).short)),
+        h('td', {}, h('span', { class: `status status-${check.success ? 'up' : 'down'}` }, check.success ? icons.up() : icons.down(), check.success ? (check.elsewhere ? 'Answered elsewhere' : 'Answered') : reasonOf(check, monitor).name || reasonOf(check, monitor).short)),
         h('td', { class: 'right' }, check.status_code || 'None'),
         h('td', { class: 'right' }, format.milliseconds(check.latency_ms))))))
       : h('p', { class: 'hint' }, page.onlyFailures ? `No failures among the last ${format.number(page.checks.length)} checks.` : 'No checks yet.'),
@@ -330,6 +332,7 @@ export function siteView(id, navigate) {
         h('div', { class: 'hero-actions' },
           free ? h('button', { type: 'button', class: 'button dark', onClick: () => take([page.item], () => Promise.all([load(), refresh()])) }, 'I am on it') : null,
           status === 'paused' ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
+          state.settings?.other_places && status !== 'paused' ? h('button', { type: 'button', class: 'button line', title: 'Open the site from other countries', onClick: () => openPlaces(monitor) }, 'Other countries') : null,
           h('button', { type: 'button', class: 'button line', onClick: () => openNote(monitor) }, 'Note for the client'),
           h('button', { type: 'button', class: status === 'paused' ? 'button dark' : 'button line', onClick: () => setEnabled(status === 'paused') }, status === 'paused' ? 'Resume' : 'Pause'))),
       chart(status, monitor, text))),
@@ -342,7 +345,7 @@ export function siteView(id, navigate) {
   return shell('Sites', [
     problem ? h('section', { class: 'help', 'aria-labelledby': 'help-title', key: 'help' },
       h('h2', { id: 'help-title' }, `What “${problem.short}” usually means`),
-      h('p', {}, format.meaning(problem.kind)),
+      h('p', {}, [format.meaning(problem.kind), fromElsewhere(incident?.elsewhere)].filter(Boolean).join(' ')),
       monitor.last_error ? h('details', {}, h('summary', {}, 'Technical text for the host'), h('code', {}, monitor.last_error)) : null) : null,
     troubles(monitor).map(({ kind, title, text }) => h('section', { class: 'help', 'aria-label': title, key: `trouble-${kind}` }, h('h2', {}, title), h('p', {}, text))),
     h('div', { class: 'columns' },

@@ -34,6 +34,12 @@ type CheckResult struct {
 	CheckedAt  time.Time
 	// Certificate is the one that ends first on the way to the page.
 	Certificate SiteCertificate
+	// Elsewhere tells that other places opened the site, while it failed from
+	// here with ErrorHere.
+	Elsewhere bool
+	ErrorHere string
+	// Places is what other places said, if this check asked them.
+	Places []PlaceAnswer
 }
 
 type Checker struct {
@@ -180,6 +186,9 @@ func CheckRecordFromResult(result CheckResult) CheckRecord {
 		CheckedAt:  result.CheckedAt.UTC(),
 
 		Certificate: result.Certificate,
+		Elsewhere:   result.Elsewhere,
+		ErrorHere:   storableText(result.ErrorHere),
+		Places:      result.Places,
 	}
 }
 

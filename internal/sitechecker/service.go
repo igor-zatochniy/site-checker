@@ -14,6 +14,7 @@ type MonitorService struct {
 	metrics     *Metrics
 	alertPolicy atomic.Pointer[AlertPolicy]
 	connection  *InternetConnection
+	opinion     *SecondOpinion
 	absences    *AbsenceLog
 	logger      *slog.Logger
 }
@@ -38,6 +39,12 @@ func (s *MonitorService) SetAlertPolicy(policy AlertPolicy) {
 // itself has no internet. Call it before the workers start.
 func (s *MonitorService) WatchConnection(connection *InternetConnection) {
 	s.connection = connection
+}
+
+// AskOtherPlaces makes the service ask other countries about a site before it
+// counts as down. Call it before the workers start.
+func (s *MonitorService) AskOtherPlaces(opinion *SecondOpinion) {
+	s.opinion = opinion
 }
 
 // Offline reports whether the last failed check was caused by this computer.

@@ -29,6 +29,8 @@ const (
 	alertEventDomainExpiring      = "domain.expiring"
 	alertEventResponseSlow        = "response.slow"
 	alertEventResponseRecovery    = "response.recovery"
+	alertEventAccessLost          = "access.lost"
+	alertEventAccessRestored      = "access.restored"
 
 	alertChannelWebhook  = "webhook"
 	alertChannelTelegram = "telegram"
@@ -92,6 +94,8 @@ type AlertPayload struct {
 	ExpiresAt           time.Time `json:"expires_at,omitzero"`
 	LatencyMS           int64     `json:"latency_ms,omitempty"`
 	SlowAfterMS         int       `json:"slow_after_ms,omitempty"`
+	// Elsewhere is how the site looks from other places.
+	Elsewhere []PlaceAnswer `json:"elsewhere,omitempty"`
 }
 
 type AlertOutboxEvent struct {

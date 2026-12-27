@@ -28,7 +28,7 @@ func telegramWarningCard(events []AlertPayload, panelURL string) telegramCard {
 		}
 	}
 	switch events[0].topic() {
-	case alertTopicFast:
+	case alertTopicFast, alertTopicOpensAgain:
 		card.silent = true
 	case alertTopicCertificate, alertTopicDomain:
 		card.silent = !slices.ContainsFunc(events, func(event AlertPayload) bool {
@@ -59,6 +59,14 @@ func warningText(event AlertPayload) string {
 	case alertTopicSlow:
 		return fmt.Sprintf("🟡 <b>%s is slow</b>\nIt usually takes %s to answer since %s. More than %s counts as slow.",
 			name, spokenSeconds(event.LatencyMS), telegramTime(event.StartedAt, event.CheckedAt), spokenSeconds(int64(event.SlowAfterMS)))
+	case alertTopicOnlyHere:
+		fine, _ := splitPlaces(event.Elsewhere)
+		return fmt.Sprintf("🟡 <b>Only Site Checker cannot open %s</b>\nIt works from %s, so visitors can use it. %s here since %s: "+
+			"the host may block the address of Site Checker, or the network between them has a problem. Meanwhile the checks come from other countries.",
+			name, html.EscapeString(joinWords(fine)), failureReason(event.Error, statusInError(event.Error)), telegramTime(event.StartedAt, event.CheckedAt))
+	case alertTopicOpensAgain:
+		return fmt.Sprintf("🟢 <b>Site Checker can open %s again</b>\nIt could not for %s, since %s. For visitors the site worked all the time.",
+			name, spokenDuration(event.ResolvedAt.Sub(event.StartedAt)), telegramTime(event.StartedAt, event.ResolvedAt))
 	default:
 		return fmt.Sprintf("🟢 <b>%s is fast again</b>\nIt was slow for %s, since %s. Now it answers in %s.",
 			name, spokenDuration(event.ResolvedAt.Sub(event.StartedAt)), telegramTime(event.StartedAt, event.ResolvedAt), spokenSeconds(event.LatencyMS))
@@ -97,6 +105,17 @@ func warningsText(events []AlertPayload) string {
 		for _, event := range events {
 			lines = append(lines, fmt.Sprintf("%s: %s", html.EscapeString(shortSiteName(event.URL)), spokenSeconds(event.LatencyMS)))
 		}
+	case alertTopicOnlyHere:
+		text = fmt.Sprintf("🟡 <b>Only Site Checker cannot open %d sites</b>\nThey work from other countries, so visitors can use them. "+
+			"If they share a host, it may block the address of Site Checker. Meanwhile the checks come from other countries.", count)
+		for _, event := range events {
+			lines = append(lines, fmt.Sprintf("%s: %s", html.EscapeString(shortSiteName(event.URL)), lowerFirst(failureReason(event.Error, statusInError(event.Error)))))
+		}
+	case alertTopicOpensAgain:
+		text = fmt.Sprintf("🟢 <b>Site Checker can open %d sites again</b>\nFor visitors they worked all the time.", count)
+		for _, event := range events {
+			lines = append(lines, html.EscapeString(shortSiteName(event.URL)))
+		}
 	default:
 		text = fmt.Sprintf("🟢 <b>%d sites are fast again</b>", count)
 		for _, event := range events {
@@ -117,10 +136,61 @@ func siteTrouble(monitor Monitor, now time.Time) string {
 	if _, soon := monitor.certificateTrouble(now); soon && monitor.CertificateExpiresAt.After(now) {
 		return "the certificate ends " + untilEnd(monitor.CertificateExpiresAt, now)
 	}
+	if !monitor.OnlyHereSince.IsZero() && now.Sub(monitor.OnlyHereSince) >= onlyHereAge {
+		return "only Site Checker cannot open it, since " + telegramTime(monitor.OnlyHereSince, now)
+	}
 	if !monitor.SlowSince.IsZero() {
 		return "slow since " + telegramTime(monitor.SlowSince, now)
 	}
 	return ""
+}
+
+// elsewhereWords tells in one sentence how a broken site looks from other
+// places.
+func elsewhereWords(places []PlaceAnswer) string {
+	fine, broken := splitPlaces(places)
+	switch {
+	case len(broken) == 0:
+		return ""
+	case len(fine) == 0:
+		return "It is the same from " + joinWords(broken) + "."
+	default:
+		return fmt.Sprintf("It works from %s, but not from %s.", joinWords(fine), joinWords(broken))
+	}
+}
+
+func splitPlaces(places []PlaceAnswer) (fine, broken []string) {
+	for _, place := range places {
+		name := cmp.Or(place.City, place.Country, "another country")
+		if place.OK {
+			fine = append(fine, name)
+		} else {
+			broken = append(broken, name)
+		}
+	}
+	return fine, broken
+}
+
+func joinWords(words []string) string {
+	switch len(words) {
+	case 0:
+		return "other countries"
+	case 1:
+		return words[0]
+	case 2:
+		return words[0] + " and " + words[1]
+	default:
+		return strings.Join(words[:len(words)-1], ", ") + ", and " + words[len(words)-1]
+	}
+}
+
+// statusInError finds the code in "unexpected status 403".
+func statusInError(text string) int {
+	var code int
+	if _, err := fmt.Sscanf(text, "unexpected status %d", &code); err != nil {
+		return 0
+	}
+	return code
 }
 
 func timeLeft(event AlertPayload) string {

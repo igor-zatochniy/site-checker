@@ -81,6 +81,7 @@ export const api = {
   change: (id, patch) => request('PATCH', `/monitors/${segment(id)}`, patch),
   remove: (id) => request('DELETE', `/monitors/${segment(id)}`),
   checkNow: (id) => request('POST', `/monitors/${segment(id)}/check`),
+  elsewhere: (id) => request('POST', `/monitors/${segment(id)}/elsewhere`, undefined, 25_000),
   checks: (id, limit, offset = 0) => request('GET', `/monitors/${segment(id)}/checks?limit=${limit}&offset=${offset}`),
   note: (id, language, zone) => request('GET', `/monitors/${segment(id)}/note?${new URLSearchParams({ language, time_zone: zone })}`),
   siteIncidents: (id, limit) => request('GET', `/monitors/${segment(id)}/incidents?limit=${limit}`),

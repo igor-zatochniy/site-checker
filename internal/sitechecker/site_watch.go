@@ -43,6 +43,9 @@ type sentWarnings struct {
 	Certificate sentDateWarning `json:"certificate,omitzero"`
 	Domain      sentDateWarning `json:"domain,omitzero"`
 	SlowSince   time.Time       `json:"slow_since,omitzero"`
+	// OnlyHereSince is set once people heard that only this program cannot open
+	// the site.
+	OnlyHereSince time.Time `json:"only_here_since,omitzero"`
 }
 
 // sentDateWarning is the last message about one date. A new date, for example
@@ -101,17 +104,25 @@ func (m Monitor) domainTrouble(now time.Time) (int, bool) {
 	return reachedStep(domainWarningDays, m.DomainExpiresAt, now)
 }
 
-// learnCertificate takes the certificate from the last check. A check without
-// an answer says nothing about it.
-func (m *Monitor) learnCertificate(record CheckRecord) {
-	if record.StatusCode != 0 {
+// learn takes from a check what is not about being up or down.
+func (m *Monitor) learn(record CheckRecord) {
+	switch {
+	case !record.Elsewhere:
+		m.OnlyHereSince, m.OnlyHereError = time.Time{}, ""
+	case m.OnlyHereSince.IsZero():
+		m.OnlyHereSince, m.OnlyHereError = record.CheckedAt.UTC(), record.ErrorHere
+	default:
+		m.OnlyHereError = record.ErrorHere
+	}
+	// A check without an answer says nothing about the certificate.
+	if record.StatusCode != 0 && !record.Elsewhere {
 		m.CertificateIssuedAt, m.CertificateExpiresAt = record.Certificate.IssuedAt, record.Certificate.ExpiresAt
 	}
 }
 
 // slowTurnPossible keeps the history closed for the usual check.
 func (m Monitor) slowTurnPossible(record CheckRecord) bool {
-	return record.Success && m.SlowAfterMS > 0 && m.SlowSince.IsZero() == (record.LatencyMS > int64(m.SlowAfterMS))
+	return record.Success && !record.Elsewhere && m.SlowAfterMS > 0 && m.SlowSince.IsZero() == (record.LatencyMS > int64(m.SlowAfterMS))
 }
 
 func (m Monitor) slowWindow() time.Duration {
@@ -124,7 +135,7 @@ func (m *Monitor) slowTurn(checks []CheckRecord, now time.Time) (int64, bool) {
 	window := m.slowWindow()
 	var answers []CheckRecord
 	for _, check := range checks {
-		if check.Success && now.Sub(check.CheckedAt) < window {
+		if check.Success && !check.Elsewhere && now.Sub(check.CheckedAt) < window {
 			answers = append(answers, check)
 		}
 	}
@@ -156,7 +167,7 @@ func (m *Monitor) slowTurn(checks []CheckRecord, now time.Time) (int64, bool) {
 
 // warnAboutSite decides which messages people need after a check, and
 // remembers them. UsualLatency is zero if the site did not change its pace.
-func warnAboutSite(monitor Monitor, usualLatency int64, sent *sentWarnings, now time.Time) []siteWarning {
+func warnAboutSite(monitor Monitor, record CheckRecord, usualLatency int64, sent *sentWarnings, now time.Time) []siteWarning {
 	var warnings []siteWarning
 	add := func(key string, payload AlertPayload) {
 		payload.MonitorID, payload.URL, payload.CheckedAt = monitor.ID, monitor.URL, now
@@ -182,6 +193,22 @@ func warnAboutSite(monitor Monitor, usualLatency int64, sent *sentWarnings, now 
 		pace.EventType, pace.StartedAt, pace.ResolvedAt = alertEventResponseRecovery, sent.SlowSince, now
 		add(fmt.Sprintf("fast:%d", sent.SlowSince.Unix()), pace)
 		sent.SlowSince = time.Time{}
+	}
+	access := AlertPayload{EventType: alertEventAccessLost, StartedAt: monitor.OnlyHereSince, Error: monitor.OnlyHereError, Elsewhere: record.Places}
+	switch {
+	case !monitor.OnlyHereSince.IsZero() && sent.OnlyHereSince.IsZero():
+		// The network between two places often has a problem for a minute or two.
+		if now.Sub(monitor.OnlyHereSince) >= onlyHereAge {
+			sent.OnlyHereSince = monitor.OnlyHereSince
+			add(fmt.Sprintf("access-lost:%d", sent.OnlyHereSince.Unix()), access)
+		}
+	case monitor.OnlyHereSince.IsZero() && !sent.OnlyHereSince.IsZero():
+		if record.Success {
+			access.EventType, access.StartedAt, access.ResolvedAt = alertEventAccessRestored, sent.OnlyHereSince, now
+			add(fmt.Sprintf("access-restored:%d", sent.OnlyHereSince.Unix()), access)
+		}
+		// Otherwise the site is down everywhere now, which is a story of its own.
+		sent.OnlyHereSince = time.Time{}
 	}
 	return warnings
 }

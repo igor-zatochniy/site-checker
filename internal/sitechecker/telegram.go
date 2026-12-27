@@ -416,6 +416,9 @@ func telegramSiteCard(payload AlertPayload, panelURL string) telegramCard {
 		}
 		card.text = fmt.Sprintf("🔴 <b>%s %s</b>\n%s since %s, %s.",
 			name, state, failureReason(payload.Error, payload.StatusCode), telegramTime(payload.StartedAt, payload.CheckedAt), checksInARow(payload.ConsecutiveFailures))
+		if said := elsewhereWords(payload.Elsewhere); said != "" && payload.topic() == alertTopicOutage {
+			card.text += "\n" + html.EscapeString(said)
+		}
 	}
 	if panelURL != "" {
 		card.addLink(link, panelURL+"/sites/"+url.PathEscape(payload.MonitorID))

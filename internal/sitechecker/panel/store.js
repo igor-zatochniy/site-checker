@@ -142,7 +142,9 @@ export async function checkNow(monitor) {
     const previous = (await api.checks(monitor.id, 1)).items[0]?.id;
     await api.checkNow(monitor.id);
     const start = Date.now();
-    while (Date.now() < start + (monitor.timeout_seconds + 20) * 1000) {
+    // A failed check asks other countries and then tries once more from here.
+    const patience = state.settings?.other_places ? monitor.timeout_seconds * 2 + 45 : monitor.timeout_seconds + 20;
+    while (Date.now() < start + patience * 1000) {
       await pause(700);
       // A computer without internet skips checks, so there is nothing to wait for.
       if (onDesktop() && Date.now() - state.overviewAt > 3000) await refresh();

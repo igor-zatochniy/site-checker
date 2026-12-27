@@ -313,6 +313,7 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 	}
 	backoff.Reset()
 
+	startedAt := time.Now()
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(monitor.TimeoutSeconds)*time.Second)
 	result := service.checker.CheckMonitor(checkCtx, monitor)
 	cancel()
@@ -332,6 +333,12 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 		if err := delivery.Ack(ctx); err != nil {
 			logger.Warn("Failed to ack job", "worker", workerID, "job_id", delivery.Job.JobID, "error", err)
 		}
+		return nil
+	}
+
+	result = service.opinion.weigh(ctx, monitor, result, service.alertPolicy.Load().FailureThreshold, leaseTimeout-time.Since(startedAt),
+		func(ctx context.Context) CheckResult { return service.checker.CheckMonitor(ctx, monitor) })
+	if ctx.Err() != nil && !result.Healthy {
 		return nil
 	}
 

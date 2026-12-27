@@ -8,6 +8,7 @@ import { absencesSince, absentText, coverage, dayAxis, dayOf, outagesSince, shar
 import { openNote } from './note.js';
 import { hasCopies, openData } from './data.js';
 import { troubles } from './trouble.js';
+import { fromElsewhere } from './places.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
@@ -136,7 +137,7 @@ function downBanner(down) {
   const lead = connected() && free.length > 0;
   const checks = single && state.latest?.id === first.id ? state.latest.checks : first.recent_checks;
   return hero('down', single ? `${first.name} is down` : `${format.number(down.length)} sites are down`,
-    [text, taken && !free.length ? ` ${format.sentence(taken)} since ${format.since(format.time(down[0].open_incident.acknowledged_at))}.` : '',
+    [text, single && fromElsewhere(first.open_incident.elsewhere) ? ` ${fromElsewhere(first.open_incident.elsewhere)}` : '', taken && !free.length ? ` ${format.sentence(taken)} since ${format.since(format.time(down[0].open_incident.acknowledged_at))}.` : '',
       silent ? [' Nobody got a message. ', h('button', { type: 'button', class: 'link on-color', onClick: openAlerts }, 'Connect messages')] : null], {
       actions: [
         lead ? h('button', { type: 'button', class: 'button dark', onClick: () => take(free) }, 'I am on it') : null,

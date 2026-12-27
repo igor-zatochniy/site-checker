@@ -96,6 +96,7 @@ func (s *MonitorStore) alertAboutIncidentLocked(incident Incident, record CheckR
 	if !policy.remindsAgain(incident, now) {
 		return
 	}
+	payload.Elsewhere = incident.Elsewhere
 	payload.EventType, payload.Error, payload.AlertNumber = alertEventIncidentFailure, incident.LastError, incident.AlertCount+1
 	s.enqueueAlertLocked(payload, policy, incident.ID+":failure:"+strconv.Itoa(incident.FailureCount), now)
 	incident.AlertCount++
@@ -117,7 +118,7 @@ func (s *MonitorStore) watchSiteLocked(monitor Monitor, record CheckRecord, poli
 	}
 	if policy.Enabled {
 		sent := s.sent[monitor.ID]
-		for _, warning := range warnAboutSite(monitor, usualLatency, &sent, now) {
+		for _, warning := range warnAboutSite(monitor, record, usualLatency, &sent, now) {
 			s.enqueueAlertLocked(warning.Payload, policy, warning.Key, now)
 		}
 		s.sent[monitor.ID] = sent

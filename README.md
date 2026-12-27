@@ -86,6 +86,22 @@ A site is healthy if it answers with the expected status in time. You can ask fo
 - **Text on the page.** A shop can answer with status 200 and still show an empty page or an error. Enter a text that has to be there, such as the name of the shop or the button to buy, and the site counts as down without it. Tags, line breaks, and capital letters make no difference. The first 2 MB of the page are searched, as the server sends them: a text that a script adds later in the browser is not there.
 - **Slow after.** The longest answer that is still fast enough, 3 seconds unless you change it. Slow answers are not an outage, but you hear about them.
 
+### A second opinion from other countries
+
+A site can work for everybody and still not open from one server: a firewall blocks its address, or the network between them has a problem. So before Site Checker calls a site down, it asks computers in other countries over [Globalping](https://globalping.io), a free and open network, and compares:
+
+- **It opens from no other country.** The site is down, and the message says so: "It is the same from Kyiv, Berlin, and Warsaw."
+- **It opens there, but still not from here.** That is not an outage. The uptime stays as it is, the checks come from the other countries every 5 minutes, and you get one message that only Site Checker cannot open the site.
+- **It opens everywhere again.** It was a glitch, which counts as a failed check, as always.
+
+Press **Other countries** on the page of a site to ask at any time, or type `site-checker ask example.com` on a server.
+
+- Globalping learns the address of a site only when the site does not answer, or when you ask. Addresses in a private network and addresses with a query, which may hold a secret, never leave: for them the checks from here decide alone.
+- 250 questions an hour are free, and each time takes three. If there are too many or nobody answers, the checks from here decide alone as well.
+- For an address with a path, such as `example.com/shop`, Globalping is going to ask for a free key. Create one in its [dashboard](https://dash.globalping.io) and set `GLOBALPING_TOKEN`.
+- `OTHER_PLACES` names the countries, and `off` turns this off. Choose those where your visitors are.
+- A site with a wait of more than about 35 seconds gets no second opinion, because the check itself takes too long.
+
 ## Messages
 
 Site Checker writes to a Telegram chat when a site goes down and when it is back. Each message has a picture in the colours of the panel with the latest checks, and buttons that open the site and the panel:
@@ -114,6 +130,7 @@ You also hear about trouble before it stops a site:
 
 - **Certificate:** 14, 7, 3, and 1 days before its end. A certificate for 45 days or less starts later, because it renews itself later.
 - **Domain:** 30, 14, 7, 3, and 1 days before the registration ends, and when it is over. Once a day Site Checker asks the registry over [RDAP](https://about.rdap.org). Some registries do not publish the date, such as the ones of `.de` and `.eu`; then the panel says so.
+- **Only Site Checker cannot open the site:** after 5 minutes, and when it can again.
 - **Slow answers:** when two thirds of the answers within 15 minutes take longer than the limit of the site, and when it is fast again.
 
 These messages do not count as outages and leave the uptime as it is. Those that can wait come without a sound.
@@ -148,9 +165,10 @@ Restart with `docker compose up --build -d`, then press **Send a test message**.
 | `certificate.expiring` | The certificate ends at `expires_at`. |
 | `domain.expiring` | The registration of `domain` ends at `expires_at`. |
 | `response.slow`, `response.recovery` | Since `started_at` the site usually answers in `latency_ms`, which is more than `slow_after_ms`, or it is fast again. |
+| `access.lost`, `access.restored` | Since `started_at` the site opens in other countries, but not from here, because of `error`, or it opens from here again. |
 | `test` | A test message. |
 
-Only the first two have an `incident_id`.
+Only the first two have an `incident_id`. `elsewhere` lists how the site looks from other countries, if they were asked.
 
 ## Technology
 
@@ -253,6 +271,7 @@ PATCH  /api/v1/monitors/{id}
 DELETE /api/v1/monitors/{id}
 GET    /api/v1/monitors/{id}/checks
 POST   /api/v1/monitors/{id}/check
+POST   /api/v1/monitors/{id}/elsewhere
 GET    /api/v1/monitors/{id}/stats
 GET    /api/v1/incidents
 POST   /api/v1/incidents/{id}/acknowledgement
@@ -267,7 +286,7 @@ POST   /api/v1/data/import
 
 `/overview` and `/report` answer questions about many monitors in one request. The panel uses them, and they suit any other dashboard as well.
 
-`POST /api/v1/monitors/{id}/check` persists an asynchronous manual job and returns `202 Accepted`. The scheduler and workers process it through the same PostgreSQL and RabbitMQ lifecycle as periodic checks; the API role does not require external HTTP egress.
+`POST /api/v1/monitors/{id}/check` persists an asynchronous manual job and returns `202 Accepted`. The scheduler and workers process it through the same PostgreSQL and RabbitMQ lifecycle as periodic checks; the API role does not require external HTTP egress. Only `POST /api/v1/monitors/{id}/elsewhere` does: it asks Globalping and answers `503` without it.
 
 `expected_status` is compared with the final HTTP response after all permitted redirects. Intermediate `3xx` responses are intentionally not matched.
 
@@ -528,6 +547,8 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `HTTPS_ADDR`, `HTTPS_REDIRECT_ADDR` | `:443`, `:80` | Where `HTTPS_DOMAIN` is served, and where plain HTTP is redirected to it. |
 | `ACME_DIRECTORY_URL` | Let's Encrypt | Another certificate authority that speaks ACME. |
 | `DOMAIN_LOOKUPS` | `true` | Asks the registries once a day when the domains of the sites end. The registries see the names of the domains; `false` turns this off. |
+| `OTHER_PLACES` | `UA,DE,PL` | Countries that are asked about a site that does not answer, as two-letter codes, up to 10. `off` turns this off. |
+| `GLOBALPING_TOKEN` | empty | Key of a free account at Globalping. It is needed for addresses with a path and doubles the number of free questions. |
 | `DAILY_COPIES` | `false`, `true` on a server set up with `install` | Makes an encrypted [copy of the data](#copies-of-your-data) every day in the folder `backups` inside `DATA_DIR`. Requires `STORAGE_TYPE=file`. |
 | `DAILY_COPIES_PASSWORD` | `API_KEY` | Password that opens the daily copies, at least 8 characters. |
 | `DATABASE_URL` | empty | PostgreSQL connection string. Required for `STORAGE_TYPE=postgres`. |

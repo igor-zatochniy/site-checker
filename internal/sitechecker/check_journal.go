@@ -28,6 +28,7 @@ type journalLine struct {
 	StatusCode int    `json:"s,omitempty"`
 	LatencyMS  int64  `json:"ms"`
 	Error      string `json:"e,omitempty"`
+	Elsewhere  bool   `json:"x,omitempty"`
 }
 
 // checkJournal stores checks in one file a day, so that forgetting old checks
@@ -87,6 +88,7 @@ func readJournal(path string, load func(CheckRecord)) error {
 			LatencyMS:  line.LatencyMS,
 			Error:      line.Error,
 			Success:    line.Success,
+			Elsewhere:  line.Elsewhere,
 			CheckedAt:  time.UnixMicro(line.Time).UTC(),
 		})
 	}
@@ -99,7 +101,7 @@ func readJournal(path string, load func(CheckRecord)) error {
 func (j *checkJournal) Append(record CheckRecord) error {
 	content, err := json.Marshal(journalLine{
 		Time: record.CheckedAt.UnixMicro(), MonitorID: record.MonitorID, Success: record.Success,
-		StatusCode: record.StatusCode, LatencyMS: record.LatencyMS, Error: record.Error,
+		StatusCode: record.StatusCode, LatencyMS: record.LatencyMS, Error: record.Error, Elsewhere: record.Elsewhere,
 	})
 	if err != nil {
 		return err

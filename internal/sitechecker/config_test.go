@@ -74,6 +74,8 @@ var configEnvKeys = []string{
 	"DAILY_COPIES",
 	"DAILY_COPIES_PASSWORD",
 	"DOMAIN_LOOKUPS",
+	"OTHER_PLACES",
+	"GLOBALPING_TOKEN",
 }
 
 func cleanConfigEnv(t *testing.T) {

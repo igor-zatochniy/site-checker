@@ -271,6 +271,45 @@ paths:
                 $ref: "#/components/schemas/IncidentListResponse"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/monitors/{id}/elsewhere:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    post:
+      tags: [Monitors]
+      summary: Open the site from other countries
+      description: >-
+        Asks computers in the countries of OTHER_PLACES over Globalping to open
+        the address of the monitor now. The history does not change.
+      operationId: askOtherPlaces
+      responses:
+        "200":
+          description: One answer for each place that could try
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [places]
+                properties:
+                  places:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PlaceAnswer"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: The address is private or has a query, so it is not told to anyone (`other_places_private`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Other places are turned off, busy, or did not answer (`other_places_unavailable`, `other_places_busy`, `other_places_need_key`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/v1/monitors/{id}/note:
     parameters:
       - $ref: "#/components/parameters/MonitorID"
@@ -1046,6 +1085,14 @@ components:
           type: string
           format: date-time
           description: When the registry was last asked.
+        only_here_since:
+          type: string
+          format: date-time
+          description: Since when other places open the site and this program does not. Absent otherwise. In that time the checks come from other places.
+        only_here_error:
+          type: string
+          description: What happens when this program opens the site.
+          example: unexpected status 403
     ExpectedText:
       type: string
       maxLength: 200
@@ -1082,6 +1129,28 @@ components:
         checked_at:
           type: string
           format: date-time
+        elsewhere:
+          type: boolean
+          description: True if the answer came to other places, because the site did not open from here.
+    PlaceAnswer:
+      type: object
+      required: [city, country, ok]
+      properties:
+        city:
+          type: string
+          example: Kyiv
+        country:
+          type: string
+          description: Two-letter code of the country.
+          example: UA
+        ok:
+          type: boolean
+        status_code:
+          type: integer
+        latency_ms:
+          type: integer
+        error:
+          type: string
     ManualCheckJobReceipt:
       type: object
       required: [job_id, monitor_id, kind, status, created_at, deduplicated]
@@ -1139,6 +1208,11 @@ components:
         acknowledged_by:
           type: string
           description: First name of the person, known only from a Telegram group.
+        elsewhere:
+          type: array
+          description: How the site looked from other places during the incident. Absent if nobody asked them.
+          items:
+            $ref: "#/components/schemas/PlaceAnswer"
         created_at:
           type: string
           format: date-time
@@ -1392,6 +1466,9 @@ components:
         starts_with_computer:
           type: boolean
           description: Whether the app starts with the computer. Absent where it cannot.
+        other_places:
+          type: boolean
+          description: True if the program can ask other countries about a site.
         copies:
           type: object
           description: Present where the data can be saved and loaded as a file.

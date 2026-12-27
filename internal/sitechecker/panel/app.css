@@ -451,6 +451,9 @@ summary:hover { color: var(--ink); }
 .plain :is(th, td):last-child { padding-right: 0; }
 .plain td.right { white-space: nowrap; }
 .plain thead th { color: var(--muted); font-size: 15px; }
+.latest .status { white-space: normal; }
+.places { margin-top: 20px; }
+.places .hint { display: block; font-weight: 400; }
 .latest .text-button { margin-top: 12px; }
 .column-side > h2 { margin-bottom: 10px; }
 .column-side .section-head { margin-top: 32px; }

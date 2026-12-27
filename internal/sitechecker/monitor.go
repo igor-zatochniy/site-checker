@@ -77,6 +77,10 @@ type Monitor struct {
 	// DomainExpiresAt is unset if the registry does not tell the date.
 	DomainExpiresAt time.Time `json:"domain_expires_at,omitzero"`
 	DomainCheckedAt time.Time `json:"domain_checked_at,omitzero"`
+	// OnlyHereSince is set while other places open the site and this program
+	// does not. OnlyHereError says what happens from here.
+	OnlyHereSince time.Time `json:"only_here_since,omitzero"`
+	OnlyHereError string    `json:"only_here_error,omitempty"`
 }
 
 type CheckRecord struct {
@@ -90,6 +94,10 @@ type CheckRecord struct {
 	CheckedAt  time.Time `json:"checked_at"`
 	// Certificate is empty if the site answered without HTTPS.
 	Certificate SiteCertificate `json:"-"`
+	// Elsewhere tells that the answer came to other places, not to this program.
+	Elsewhere bool          `json:"elsewhere,omitempty"`
+	ErrorHere string        `json:"-"`
+	Places    []PlaceAnswer `json:"-"`
 }
 
 type CheckJobRecord struct {
@@ -152,8 +160,10 @@ type Incident struct {
 	// Somebody takes care of this incident, so reminders about it stop.
 	AcknowledgedAt time.Time `json:"acknowledged_at,omitzero"`
 	AcknowledgedBy string    `json:"acknowledged_by,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	// Elsewhere is how the site looked from other places during the incident.
+	Elsewhere []PlaceAnswer `json:"elsewhere,omitempty"`
+	CreatedAt time.Time     `json:"created_at"`
+	UpdatedAt time.Time     `json:"updated_at"`
 }
 
 type MonitorStats struct {
@@ -241,6 +251,9 @@ func (patch MonitorPatch) apply(monitor Monitor, policy *NetworkPolicy) (updated
 		updated.CertificateIssuedAt, updated.CertificateExpiresAt = time.Time{}, time.Time{}
 		updated.Domain, updated.DomainExpiresAt, updated.DomainCheckedAt = "", time.Time{}, time.Time{}
 	}
+	if updated.URL != monitor.URL || !updated.Enabled {
+		updated.OnlyHereSince, updated.OnlyHereError = time.Time{}, ""
+	}
 	if updated.URL != monitor.URL || updated.SlowAfterMS != monitor.SlowAfterMS || !updated.Enabled {
 		updated.SlowSince = time.Time{}
 	}
@@ -258,6 +271,9 @@ func (w sentWarnings) after(previous, updated Monitor) sentWarnings {
 	}
 	if updated.SlowSince.IsZero() && !previous.SlowSince.IsZero() {
 		w.SlowSince = time.Time{}
+	}
+	if updated.OnlyHereSince.IsZero() && !previous.OnlyHereSince.IsZero() {
+		w.OnlyHereSince = time.Time{}
 	}
 	return w
 }
@@ -998,7 +1014,7 @@ func (s *MonitorStore) AddCheckWithAlerts(record CheckRecord, lease ProcessingLe
 	monitor.LastLatencyMS = record.LatencyMS
 	monitor.LastCheckedAt = now
 	monitor.LastError = record.Error
-	monitor.learnCertificate(record)
+	monitor.learn(record)
 	if job.Kind == checkJobKindScheduled {
 		monitor.NextCheckAt = now.Add(time.Duration(monitor.IntervalSeconds) * time.Second)
 	}
@@ -1077,6 +1093,9 @@ func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) (Incide
 		incident.FailureCount++
 		incident.LastFailureAt = record.CheckedAt
 		incident.LastError = lastError
+		if record.Places != nil {
+			incident.Elsewhere = record.Places
+		}
 		incident.UpdatedAt = now
 		s.incidents[incidentID] = incident
 		return incident, true
@@ -1090,6 +1109,7 @@ func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) (Incide
 		FirstFailureAt: record.CheckedAt,
 		LastFailureAt:  record.CheckedAt,
 		LastError:      lastError,
+		Elsewhere:      record.Places,
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}

@@ -100,6 +100,10 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	if cfg.OneProcess() {
 		service.WatchConnection(NewInternetConnection())
 	}
+	otherPlaces := NewOtherPlaces(cfg, policy)
+	if otherPlaces != nil {
+		service.AskOtherPlaces(NewSecondOpinion(otherPlaces, logger))
+	}
 	service.updateTotalLinks(ctx)
 	api := NewAPIHandlerWithTimeout(service, cfg.APIKey, logger, cfg.DatabaseOperationTimeout)
 	alertClient := &http.Client{Transport: NewSecureTransport(cfg, policy), Timeout: cfg.AlertDeliveryTimeout}
@@ -112,6 +116,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 		api.SetPanelSettings(NewPanelSettings(cfg, version))
 	}
 	applyAlertSettings(cfg)
+	api.SetOtherPlaces(otherPlaces)
 	api.SetTelegramClient(NewTelegramClient(cfg.UserAgent, alertClient))
 	alertsEditable := cfg.StorageType == storageTypeFile
 	var alertSettings *AlertSettings

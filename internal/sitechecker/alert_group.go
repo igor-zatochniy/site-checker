@@ -27,6 +27,8 @@ const (
 	alertTopicDomain
 	alertTopicSlow
 	alertTopicFast
+	alertTopicOnlyHere
+	alertTopicOpensAgain
 )
 
 // warning tells that no site is down. Such a message can wait for others.
@@ -46,6 +48,10 @@ func (p AlertPayload) topic() alertTopic {
 		return alertTopicSlow
 	case alertEventResponseRecovery:
 		return alertTopicFast
+	case alertEventAccessLost:
+		return alertTopicOnlyHere
+	case alertEventAccessRestored:
+		return alertTopicOpensAgain
 	}
 	if p.AlertNumber > 1 {
 		return alertTopicReminder

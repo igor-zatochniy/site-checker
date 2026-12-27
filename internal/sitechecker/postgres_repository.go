@@ -160,6 +160,10 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 	if err != nil {
 		return Monitor{}, err
 	}
+	var sent sentWarnings
+	if err := tx.QueryRow(ctx, "SELECT sent_warnings FROM monitors WHERE id = $1", id).Scan(&sent); err != nil {
+		return Monitor{}, err
+	}
 
 	now, err := databaseTime(ctx, tx)
 	if err != nil {
@@ -202,11 +206,9 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 			domain_expires_at = CASE WHEN $15 THEN NULL ELSE domain_expires_at END,
 			domain_checked_at = CASE WHEN $15 THEN NULL ELSE domain_checked_at END,
 			domain_lookup_at = CASE WHEN $15 THEN $9 ELSE domain_lookup_at END,
-			sent_warnings = CASE
-				WHEN $15 THEN '{}'::jsonb
-				WHEN slow_since IS NOT NULL AND $14::timestamptz IS NULL THEN sent_warnings - 'slow_since'
-				ELSE sent_warnings
-			END,
+			only_here_since = $16,
+			only_here_error = $17,
+			sent_warnings = $18,
 			last_status_code = CASE WHEN $10 THEN NULL ELSE last_status_code END,
 			last_latency_ms = CASE WHEN $10 THEN NULL ELSE last_latency_ms END,
 			last_checked_at = CASE WHEN $10 THEN NULL ELSE last_checked_at END,
@@ -215,7 +217,8 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 		RETURNING `+monitorColumns+`
 	`, id, updated.URL, updated.IntervalSeconds, updated.TimeoutSeconds, updated.ExpectedStatus,
 		updated.Status, updated.Enabled, updated.NextCheckAt, updated.UpdatedAt, checkSemanticsChanged, updated.ClientLanguage,
-		updated.ExpectedText, updated.SlowAfterMS, nullableTime(updated.SlowSince), updated.URL != current.URL)
+		updated.ExpectedText, updated.SlowAfterMS, nullableTime(updated.SlowSince), updated.URL != current.URL,
+		nullableTime(updated.OnlyHereSince), updated.OnlyHereError, sent.after(current, updated))
 
 	monitor, err := scanMonitor(row)
 	if isUniqueViolation(err) {
@@ -819,13 +822,13 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 	}
 	defer rollbackTransaction(ctx, tx)
 
-	var monitorID string
+	var sent sentWarnings
 	err = tx.QueryRow(ctx, `
-		SELECT id
+		SELECT sent_warnings
 		FROM monitors
 		WHERE id = $1
 		FOR UPDATE
-	`, record.MonitorID).Scan(&monitorID)
+	`, record.MonitorID).Scan(&sent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Monitor{}, ErrMonitorNotFound
 	}
@@ -873,12 +876,12 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO check_results (
-			id, job_id, monitor_id, status_code, latency_ms, error, success, checked_at, recorded_at
+			id, job_id, monitor_id, status_code, latency_ms, error, success, checked_at, recorded_at, elsewhere
 		)
-		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9)
+		VALUES ($1, NULLIF($2, ''), $3, $4, $5, $6, $7, $8, $9, $10)
 		ON CONFLICT (job_id) DO NOTHING
 	`, record.ID, record.JobID, record.MonitorID, record.StatusCode, record.LatencyMS,
-		record.Error, record.Success, record.CheckedAt.UTC(), updatedAt)
+		record.Error, record.Success, record.CheckedAt.UTC(), updatedAt, record.Elsewhere)
 	if err != nil {
 		return Monitor{}, err
 	}
@@ -894,6 +897,8 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 			last_error = $4,
 			certificate_issued_at = CASE WHEN $7 THEN $8::timestamptz ELSE certificate_issued_at END,
 			certificate_expires_at = CASE WHEN $7 THEN $9::timestamptz ELSE certificate_expires_at END,
+			only_here_since = CASE WHEN $10 THEN COALESCE(only_here_since, $5::timestamptz) END,
+			only_here_error = $11,
 			next_check_at = CASE
 				WHEN $6 = 'scheduled' THEN $5::timestamptz + (interval_seconds * interval '1 second')
 				ELSE next_check_at
@@ -902,7 +907,8 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 		WHERE id = $1
 		RETURNING `+monitorColumns+`
 	`, record.MonitorID, record.StatusCode, record.LatencyMS, record.Error, updatedAt, kind,
-		record.StatusCode != 0, nullableTime(record.Certificate.IssuedAt), nullableTime(record.Certificate.ExpiresAt)))
+		record.StatusCode != 0 && !record.Elsewhere, nullableTime(record.Certificate.IssuedAt), nullableTime(record.Certificate.ExpiresAt),
+		record.Elsewhere, record.ErrorHere))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Monitor{}, ErrMonitorNotFound
 	}
@@ -913,7 +919,7 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 	if err := upsertIncidentAndAlert(ctx, tx, record, monitor, alertPolicy, updatedAt); err != nil {
 		return Monitor{}, err
 	}
-	if monitor, err = watchSite(ctx, tx, monitor, record, alertPolicy, updatedAt); err != nil {
+	if monitor, err = watchSite(ctx, tx, monitor, record, sent, alertPolicy, updatedAt); err != nil {
 		return Monitor{}, err
 	}
 
@@ -960,7 +966,7 @@ func (r *PostgresMonitorRepository) ListChecks(ctx context.Context, id string, o
 	}
 
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, COALESCE(job_id, ''), monitor_id, status_code, latency_ms, error, success, checked_at
+		SELECT id, COALESCE(job_id, ''), monitor_id, status_code, latency_ms, error, success, checked_at, elsewhere
 		FROM check_results
 		WHERE monitor_id = $1
 		ORDER BY recorded_at DESC, id DESC
@@ -1379,7 +1385,7 @@ const monitorColumns = `id, url, interval_seconds, timeout_seconds, expected_sta
 			status, enabled, next_check_at, created_at, updated_at,
 			last_status_code, last_latency_ms, last_checked_at, last_error, client_language,
 			expected_text, slow_after_ms, slow_since, certificate_issued_at, certificate_expires_at,
-			domain, domain_expires_at, domain_checked_at`
+			domain, domain_expires_at, domain_checked_at, only_here_since, only_here_error`
 
 func scanMonitor(row pgxScanner) (Monitor, error) {
 	var (
@@ -1389,7 +1395,7 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		checkedAt  sql.NullTime
 		lastError  string
 
-		slowSince, issuedAt, expiresAt, domainExpiresAt, domainCheckedAt sql.NullTime
+		slowSince, issuedAt, expiresAt, domainExpiresAt, domainCheckedAt, onlyHereSince sql.NullTime
 	)
 	err := row.Scan(
 		&monitor.ID,
@@ -1415,6 +1421,8 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		&monitor.Domain,
 		&domainExpiresAt,
 		&domainCheckedAt,
+		&onlyHereSince,
+		&monitor.OnlyHereError,
 	)
 	if err != nil {
 		return Monitor{}, err
@@ -1432,7 +1440,16 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 	monitor.SlowSince = slowSince.Time
 	monitor.CertificateIssuedAt, monitor.CertificateExpiresAt = issuedAt.Time, expiresAt.Time
 	monitor.DomainExpiresAt, monitor.DomainCheckedAt = domainExpiresAt.Time, domainCheckedAt.Time
+	monitor.OnlyHereSince = onlyHereSince.Time
 	return monitor, nil
+}
+
+// storedPlaces keeps the column empty if nobody asked other places.
+func storedPlaces(places []PlaceAnswer) any {
+	if places == nil {
+		return nil
+	}
+	return places
 }
 
 func nullableTime(moment time.Time) *time.Time {
@@ -1468,6 +1485,7 @@ func scanCheckRecords(rows pgx.Rows) ([]CheckRecord, error) {
 			&record.Error,
 			&record.Success,
 			&record.CheckedAt,
+			&record.Elsewhere,
 		); err != nil {
 			return nil, err
 		}
@@ -1489,7 +1507,7 @@ func scanIncidents(rows pgx.Rows) ([]Incident, error) {
 }
 
 const incidentColumns = `id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-	resolved_at, last_error, last_alerted_at, alert_count, acknowledged_at, acknowledged_by, created_at, updated_at`
+	resolved_at, last_error, last_alerted_at, alert_count, acknowledged_at, acknowledged_by, created_at, updated_at, elsewhere`
 
 func scanIncident(row pgxScanner) (Incident, error) {
 	var (
@@ -1513,6 +1531,7 @@ func scanIncident(row pgxScanner) (Incident, error) {
 		&incident.AcknowledgedBy,
 		&incident.CreatedAt,
 		&incident.UpdatedAt,
+		&incident.Elsewhere,
 	)
 	if err != nil {
 		return Incident{}, err
@@ -1542,16 +1561,17 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 	incident, err := scanIncident(tx.QueryRow(ctx, `
 		INSERT INTO incidents (
 			id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-			last_error, created_at, updated_at
+			last_error, created_at, updated_at, elsewhere
 		)
-		VALUES ($1, $2, $3, 1, $4::timestamptz, $4::timestamptz, $5, $6::timestamptz, $6::timestamptz)
+		VALUES ($1, $2, $3, 1, $4::timestamptz, $4::timestamptz, $5, $6::timestamptz, $6::timestamptz, $7)
 		ON CONFLICT (monitor_id) WHERE status = 'open'
 		DO UPDATE SET
 			failure_count = incidents.failure_count + 1,
 			last_failure_at = EXCLUDED.last_failure_at,
 			last_error = EXCLUDED.last_error,
-			updated_at = EXCLUDED.updated_at
-		RETURNING `+incidentColumns, newID("inc"), record.MonitorID, incidentStatusOpen, now, lastError, now))
+			updated_at = EXCLUDED.updated_at,
+			elsewhere = COALESCE(EXCLUDED.elsewhere, incidents.elsewhere)
+		RETURNING `+incidentColumns, newID("inc"), record.MonitorID, incidentStatusOpen, now, lastError, now, storedPlaces(record.Places)))
 	if err != nil {
 		return err
 	}
@@ -1570,6 +1590,7 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 		AlertNumber:         incident.AlertCount + 1,
 		CheckedAt:           record.CheckedAt.UTC(),
 		StartedAt:           incident.FirstFailureAt.UTC(),
+		Elsewhere:           incident.Elsewhere,
 	}, incident.ID+":failure:"+strconv.Itoa(incident.FailureCount), now)
 	if err != nil || !created {
 		return err

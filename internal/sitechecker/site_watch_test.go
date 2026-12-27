@@ -399,6 +399,12 @@ func TestTelegramWarningCards(t *testing.T) {
 			payload.StartedAt, payload.ResolvedAt = now.Add(-40*time.Minute), now
 		}
 	}
+	refused := func(reason string) func(*AlertPayload) {
+		return func(payload *AlertPayload) {
+			payload.Error, payload.Elsewhere = reason, placesThatSee(true, true, false)
+			payload.StartedAt, payload.ResolvedAt = now.Add(-40*time.Minute), now
+		}
+	}
 	const since = `<tg-time unix="1798377600" format="t">13:20 UTC</tg-time>`
 	for name, test := range map[string]struct {
 		events []AlertPayload
@@ -417,6 +423,14 @@ func TestTelegramWarningCards(t *testing.T) {
 			"🟡 <b>a.example is slow</b>\nIt usually takes 4.2 s to answer since " + since + ". More than 3 s counts as slow."},
 		"fast again": {[]AlertPayload{event(alertEventResponseRecovery, "a.example", pace(640))}, true,
 			"🟢 <b>a.example is fast again</b>\nIt was slow for 40 minutes, since " + since + ". Now it answers in 640 ms."},
+		"only here": {[]AlertPayload{event(alertEventAccessLost, "a.example", refused("unexpected status 403"))}, false,
+			"🟡 <b>Only Site Checker cannot open a.example</b>\nIt works from Kyiv and Berlin, so visitors can use it. Status 403 here since " + since +
+				": the host may block the address of Site Checker, or the network between them has a problem. Meanwhile the checks come from other countries."},
+		"opens again": {[]AlertPayload{event(alertEventAccessRestored, "a.example", refused(""))}, true,
+			"🟢 <b>Site Checker can open a.example again</b>\nIt could not for 40 minutes, since " + since + ". For visitors the site worked all the time."},
+		"two refuse only here": {[]AlertPayload{event(alertEventAccessLost, "b.example", refused("context deadline exceeded")), event(alertEventAccessLost, "a.example", refused("unexpected status 403"))}, false,
+			"🟡 <b>Only Site Checker cannot open 2 sites</b>\nThey work from other countries, so visitors can use them. If they share a host, it may block the address of Site Checker. " +
+				"Meanwhile the checks come from other countries.\n\n<blockquote>a.example: status 403\nb.example: no answer</blockquote>"},
 		"two certificates": {[]AlertPayload{event(alertEventCertificateExpiring, "b.example", ends(daysOf(7))), event(alertEventCertificateExpiring, "a.example", ends(daysOf(2)))}, false,
 			"🟡 <b>2 certificates end soon</b>\nThey should have renewed themselves by now, so ask the host why they did not.\n\n<blockquote>a.example: in 2 days\nb.example: in 7 days</blockquote>"},
 		"two domains": {[]AlertPayload{event(alertEventDomainExpiring, "b.example", ends(daysOf(7))), event(alertEventDomainExpiring, "a.example", ends(-time.Hour))}, false,
