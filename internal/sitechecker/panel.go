@@ -40,6 +40,8 @@ type PanelSettings struct {
 	Contact *PanelContact `json:"contact,omitempty"`
 	// KeepAwake is set if the program can keep this computer from sleeping.
 	KeepAwake *bool `json:"keep_awake,omitempty"`
+	// StartsWithComputer is set if the program can start by itself.
+	StartsWithComputer *bool `json:"starts_with_computer,omitempty"`
 }
 
 type PanelAlerts struct {
@@ -83,6 +85,10 @@ func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 	if h.keepAwake != nil {
 		enabled := h.keepAwake.Enabled()
 		settings.KeepAwake = &enabled
+	}
+	if h.autostart != nil {
+		enabled := h.autostart.Enabled()
+		settings.StartsWithComputer = &enabled
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

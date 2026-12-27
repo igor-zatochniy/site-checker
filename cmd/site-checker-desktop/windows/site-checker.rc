@@ -1,0 +1,34 @@
+// What Windows shows about the program: its icons, name, and version.
+// After a change here, run "go generate ./cmd/site-checker-desktop". It needs
+// llvm-rc and llvm-cvtres from LLVM.
+
+APPICON   ICON "app.ico"
+DOWNICON  ICON "down.ico"
+QUIETICON ICON "quiet.ico"
+
+1 24 "app.manifest"
+
+1 VERSIONINFO
+FILEVERSION 0,4,0,0
+PRODUCTVERSION 0,4,0,0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Site Checker"
+      VALUE "ProductName", "Site Checker"
+      VALUE "CompanyName", "Igor Zatochniy"
+      VALUE "FileVersion", "0.4.0"
+      VALUE "ProductVersion", "0.4.0"
+      VALUE "InternalName", "site-checker"
+      VALUE "OriginalFilename", "site-checker.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

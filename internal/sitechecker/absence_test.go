@@ -233,3 +233,45 @@ func TestOverviewAndReportNameAbsences(t *testing.T) {
 		}
 	}
 }
+
+type fakeAutostart struct {
+	enabled bool
+	broken  error
+}
+
+func (f *fakeAutostart) Enabled() bool { return f.enabled }
+
+func (f *fakeAutostart) Set(enabled bool) error {
+	if f.broken == nil {
+		f.enabled = enabled
+	}
+	return f.broken
+}
+
+func TestAutostartInThePanel(t *testing.T) {
+	server, handler := newPanelTestServer(t, "")
+	put := func(body string) (int, string) {
+		t.Helper()
+		resp := panelRequest(t, server, http.MethodPut, "/api/v1/settings/start-with-computer", body, nil)
+		content, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp.StatusCode, string(content)
+	}
+	if status, body := put(`{"enabled":true}`); status != http.StatusConflict || !strings.Contains(body, "autostart_unsupported") {
+		t.Fatalf("a server: status = %d, body = %s", status, body)
+	}
+	start := &fakeAutostart{}
+	handler.SetAutostart(start)
+	if status, body := put(`{"enabled":true}`); status != http.StatusOK || !strings.Contains(body, `"starts_with_computer":true`) || !start.enabled {
+		t.Fatalf("status = %d, body = %s", status, body)
+	}
+	if status, _ := put(`{"enabled":`); status != http.StatusBadRequest {
+		t.Fatalf("broken body: status = %d", status)
+	}
+	start.broken = errors.New("no access")
+	if status, body := put(`{"enabled":false}`); status != http.StatusInternalServerError || strings.Contains(body, "no access") {
+		t.Fatalf("not saved: status = %d, body = %s", status, body)
+	}
+}

@@ -1,7 +1,7 @@
 import { h, patch } from './dom.js';
 import { api, whenSignedOut } from './api.js';
 import * as format from './format.js';
-import { state, changed, onChange, refresh, statusOf } from './store.js';
+import { state, changed, onChange, onDesktop, refresh, statusOf } from './store.js';
 import { hush, onLeave, setNotice, setTopAction } from './parts.js';
 import { alertsNotice } from './alerts.js';
 import { loginView } from './login.js';
@@ -52,7 +52,7 @@ function render() {
   const section = state.phase === 'login' ? 'Sign in' : site ? format.siteName(site.monitor.url) : titles[here.name];
   // The tab itself says that something is wrong, even in the background.
   document.title = troubled.length
-    ? `(${troubled.length}) ${troubled.length === 1 ? `${format.siteName(troubled[0].monitor.url)} is down` : 'sites are down'}`
+    ? `(${troubled.length}) ${troubled.length === 1 ? `${format.siteName(troubled[0].monitor.url)} is down` : 'sites are down'}, Site Checker`
     : `${section}, Site Checker`;
   const icon = document.querySelector('link[rel=icon]');
   const wanted = troubled.length ? '/assets/icon-down.svg' : '/assets/icon.svg';
@@ -114,10 +114,22 @@ document.addEventListener('keydown', (event) => {
 
 window.addEventListener('popstate', () => { render(); arrive(); });
 
+// On a person's own computer the settings also change in the menu by the clock,
+// and an update can replace the program while its page is open.
+let pageVersion = null;
+async function lookAtSettings() {
+  const before = state.settings;
+  const settings = await api.settings().catch(() => null);
+  if (!settings) return;
+  pageVersion ??= (before || settings).version;
+  if (pageVersion !== settings.version && !document.querySelector('dialog[open]')) location.reload();
+  if (state.settings === before) state.settings = settings;
+}
+
 async function tick() {
   if (state.phase === 'loading') await begin();
   else if (state.phase === 'ready') {
-    if (!state.settings) state.settings = await api.settings().catch(() => null);
+    if (!state.settings || onDesktop()) await lookAtSettings();
     await refresh();
     const { name } = route();
     if (!document.hidden && name === 'site') await loadSite();

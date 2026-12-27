@@ -385,6 +385,42 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PanelSettings"
+  /api/v1/settings/start-with-computer:
+    put:
+      tags: [Overview]
+      summary: Start together with the computer
+      description: >-
+        For the Windows app only. The app starts when a person signs in to
+        Windows and stays by the clock without opening the panel.
+      operationId: changeAutostart
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation does not decide when it starts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
   /api/v1/alerts/test:
     post:
       tags: [Overview]
@@ -1081,6 +1117,9 @@ components:
         keep_awake:
           type: boolean
           description: Whether the app keeps the computer awake. Absent where it cannot.
+        starts_with_computer:
+          type: boolean
+          description: Whether the app starts with the computer. Absent where it cannot.
     TestAlertResponse:
       type: object
       required: [results]

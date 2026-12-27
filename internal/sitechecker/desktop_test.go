@@ -21,6 +21,32 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// testShell notes what a person would see.
+type testShell struct {
+	opened chan string
+	asked  chan string
+	shown  chan desktopProgram
+}
+
+func newTestShell() *testShell {
+	return &testShell{opened: make(chan string, 10), asked: make(chan string, 10), shown: make(chan desktopProgram, 10)}
+}
+
+func (s *testShell) Open(address string) error { s.opened <- address; return nil }
+
+func (s *testShell) MakeRoom(_ int, _, running, version string) bool {
+	s.asked <- running + " makes room for " + version
+	return true
+}
+
+func (s *testShell) Run(ctx context.Context, program desktopProgram) error {
+	s.shown <- program
+	<-ctx.Done()
+	return nil
+}
+
+func (s *testShell) Fail(error) {}
+
 func TestDesktopStartsKeepsSitesAndRunsOnce(t *testing.T) {
 	cleanConfigEnv(t)
 	dir := t.TempDir()
@@ -29,26 +55,27 @@ func TestDesktopStartsKeepsSitesAndRunsOnce(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://user:pass@db.example.com/x")
 	t.Setenv("APP_ROLE", "worker")
 
+	version := desktopStart{version: "v1.2.3"}
+	var program desktopProgram
 	start := func() (address string, stop func()) {
 		t.Helper()
-		ctx, cancel := context.WithCancel(t.Context())
-		opened, done := make(chan string, 1), make(chan error, 1)
-		go func() {
-			done <- runDesktop(ctx, "v1.2.3", "none", "unknown", io.Discard, func(url string) error { opened <- url; return nil })
-		}()
+		shell, done := newTestShell(), make(chan error, 1)
+		go func() { done <- runDesktop(t.Context(), version, shell) }()
 		select {
-		case address = <-opened:
+		case address = <-shell.opened:
 		case err := <-done:
 			t.Fatalf("the program stopped at once: %v", err)
 		case <-time.After(20 * time.Second):
 			t.Fatal("the panel did not open")
 		}
+		program = <-shell.shown
 		return address, func() {
 			t.Helper()
-			cancel()
+			program.quit()
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
+			<-program.stopped
 		}
 	}
 	call := func(method, url, body string) (int, string) {
@@ -80,10 +107,23 @@ func TestDesktopStartsKeepsSitesAndRunsOnce(t *testing.T) {
 		t.Fatalf("add a site: status = %d, body = %s", status, body)
 	}
 
-	// A second start opens the panel of the first one.
-	var second string
-	if err := runDesktop(t.Context(), "v1.2.3", "none", "unknown", io.Discard, func(url string) error { second = url; return nil }); err != nil || second != address {
-		t.Fatalf("second start opened %q, error = %v, want %q", second, err, address)
+	if glance, err := program.glance(t.Context()); err != nil || glance.mood != glanceQuiet || glance.text != "All checks are paused" {
+		t.Fatalf("glance = %+v, error = %v", glance, err)
+	}
+	if program.messages() || !program.firstTime() || program.firstTime() {
+		t.Fatal("the program has to say once where it is, and nobody gets messages yet")
+	}
+
+	// A second start opens the panel of the first one, unless the computer
+	// started it.
+	second := newTestShell()
+	for _, start := range []desktopStart{version, {version: "v1.2.3", background: true}, {version: "v1.3.0", background: true}} {
+		if err := runDesktop(t.Context(), start, second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(second.opened) != 1 || <-second.opened != address || len(second.asked) != 0 {
+		t.Fatalf("the second starts: %d panels, %d questions", len(second.opened), len(second.asked))
 	}
 	stop()
 
@@ -94,22 +134,34 @@ func TestDesktopStartsKeepsSitesAndRunsOnce(t *testing.T) {
 	}
 }
 
-func TestDesktopNewVersionWaitsForTheOldOne(t *testing.T) {
+func TestDesktopInTheBackground(t *testing.T) {
+	cleanConfigEnv(t)
+	t.Setenv("SITE_CHECKER_DATA", t.TempDir())
+	shell, done := newTestShell(), make(chan error, 1)
+	go func() { done <- runDesktop(t.Context(), desktopStart{version: "v1.2.3", background: true}, shell) }()
+	select {
+	case program := <-shell.shown:
+		program.quit()
+	case <-time.After(20 * time.Second):
+		t.Fatal("the program did not start")
+	}
+	if err := <-done; err != nil || len(shell.opened) != 0 {
+		t.Fatalf("panels opened = %d, error = %v", len(shell.opened), err)
+	}
+}
+
+func TestDesktopNewVersionReplacesTheOldOne(t *testing.T) {
 	cleanConfigEnv(t)
 	t.Setenv("SITE_CHECKER_DATA", t.TempDir())
 	type program struct {
+		*testShell
 		cancel context.CancelFunc
-		opened chan string
 		done   chan error
-		words  chan string
 	}
 	start := func(version string) program {
 		ctx, cancel := context.WithCancel(t.Context())
-		p := program{cancel, make(chan string, 1), make(chan error, 1), make(chan string, 10)}
-		go func() {
-			p.done <- runDesktop(ctx, version, "none", "unknown", writerFunc(func(text []byte) { p.words <- string(text) }),
-				func(url string) error { p.opened <- url; return nil })
-		}()
+		p := program{newTestShell(), cancel, make(chan error, 1)}
+		go func() { p.done <- runDesktop(ctx, desktopStart{version: version}, p.testShell) }()
 		return p
 	}
 	wait := func(what string, from chan string) string {
@@ -138,12 +190,12 @@ func TestDesktopNewVersionWaitsForTheOldOne(t *testing.T) {
 	old := start("v1.2.3")
 	wait("the first start", old.opened)
 	impatient := start("v1.3.0")
-	wait("the explanation", impatient.words)
+	wait("the question", impatient.asked)
 	stop(impatient)
 
 	updated := start("v1.3.0")
-	if words := wait("the explanation", updated.words); !strings.Contains(words, "1.2.3 is still open") || !strings.Contains(words, "1.3.0 starts here by itself") {
-		t.Fatalf("explanation = %q", words)
+	if asked := wait("the question", updated.asked); asked != "1.2.3 makes room for 1.3.0" {
+		t.Fatalf("question = %q", asked)
 	}
 	select {
 	case address := <-updated.opened:
@@ -159,13 +211,6 @@ func TestDesktopNewVersionWaitsForTheOldOne(t *testing.T) {
 	if version := runningDesktopVersion(t.Context(), address); version != "" {
 		t.Fatalf("a closed program has version %q", version)
 	}
-}
-
-type writerFunc func([]byte)
-
-func (f writerFunc) Write(text []byte) (int, error) {
-	f(text)
-	return len(text), nil
 }
 
 func TestOnlyThisComputer(t *testing.T) {

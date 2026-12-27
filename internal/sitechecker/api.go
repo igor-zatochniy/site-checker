@@ -32,6 +32,7 @@ type APIHandler struct {
 	alertSettings  *AlertSettings
 	telegram       *TelegramClient
 	keepAwake      *KeepAwake
+	autostart      autostart
 }
 
 func NewAPIHandler(service *MonitorService, apiKey string, logger *slog.Logger) *APIHandler {
@@ -94,6 +95,7 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/report", h.requireAPIKey(h.withRequestTimeout(h.getReport)))
 	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))
 	mux.HandleFunc("PUT /api/v1/settings/keep-awake", h.requireAPIKey(h.changeKeepAwake))
+	mux.HandleFunc("PUT /api/v1/settings/start-with-computer", h.requireAPIKey(h.changeAutostart))
 	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
 	mux.HandleFunc("PUT /api/v1/alerts/telegram", h.requireAPIKey(h.connectTelegram))
 	mux.HandleFunc("DELETE /api/v1/alerts/telegram", h.requireAPIKey(h.disconnectTelegram))

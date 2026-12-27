@@ -119,7 +119,7 @@ jobs:
           cache: true
 
       - name: Test the parts that the app uses
-        run: go test ./internal/sitechecker -count=1 -run '^(TestDesktop|TestFile|TestCheckJournal|TestInMemoryAlertStory|TestConnectTelegram|TestInternetConnection|TestOffline|TestOnlyThisComputer)'
+        run: go test ./internal/sitechecker -count=1 -run '^(TestDesktop|TestFile|TestCheckJournal|TestInMemoryAlertStory|TestConnectTelegram|TestInternetConnection|TestOffline|TestOnlyThisComputer|TestGlance|TestAutostart|TestKeepAwake)'
 
       - name: Build the app
         env:
@@ -129,9 +129,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
+          # -H=windowsgui: no black window, the program lives by the clock.
           go build -trimpath \
-            -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA} -X main.buildDate=${BUILD_DATE:-unknown}" \
+            -ldflags "-s -w -H=windowsgui -X main.version=${VERSION} -X main.commit=${GITHUB_SHA} -X main.buildDate=${BUILD_DATE:-unknown}" \
             -o dist/site-checker-windows.exe ./cmd/site-checker-desktop
+          go build -ldflags "-H=windowsgui -X main.version=v999.0.0" -o "${RUNNER_TEMP}/site-checker-next.exe" ./cmd/site-checker-desktop
 
       - name: Start the app, add a site, and start it again
         env:
@@ -171,7 +173,18 @@ jobs:
           start
           curl -fsS -o overview.json "${address}/api/v1/overview"
           grep -q 'https://example.com/' overview.json
-          taskkill //F //IM site-checker-windows.exe
+          # An update takes the place of the old version by itself.
+          "${RUNNER_TEMP}/site-checker-next.exe" &
+          for _ in $(seq 1 30); do
+            if curl -fsS "${address}/api/v1/settings" | grep -q 'v999.0.0'; then break; fi
+            sleep 1
+          done
+          curl -fsS -o settings.json "${address}/api/v1/settings"
+          grep 'v999.0.0' settings.json
+          curl -fsS -o overview.json "${address}/api/v1/overview"
+          grep -q 'https://example.com/' overview.json
+          if tasklist | grep site-checker-windows.exe; then exit 1; fi
+          taskkill //F //IM site-checker-next.exe
 
       - name: Keep the app for the release
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

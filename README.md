@@ -11,19 +11,21 @@ Site Checker is a website monitoring platform written in Go. It comes with a bro
 Site Checker also runs on an ordinary computer, without a server, a database, or Docker:
 
 1. Download `site-checker-v…-windows.exe` from the [latest release](https://github.com/igor-zatochniy/site-checker/releases/latest).
-2. Start it. The panel opens in the browser, and a small window with its address stays open.
+2. Start it. The panel opens, and the program stays by the clock.
 3. Paste your sites. To get messages in Telegram, press **Connect**: the panel finds your chat and sends the first message.
 
-To update, download the new file and start it. If the old version is still open, the new one asks you to close it and then starts by itself. Your sites and their history stay.
+The icon by the clock is blue while everything is up and orange when a site is down. A click opens the panel. A right click shows the rest: start with Windows, keep the computer awake, quit. Until you connect Telegram, outages show up as Windows notifications.
+
+To update, download the new file and start it: it closes the old version and takes its place. Your sites and their history stay. Versions before 0.4.0 have a black window that you close yourself.
 
 The program is not signed yet, so Windows may show "Windows protected your PC". Press **More info**, then **Run anyway**. The checksum of the file is on the release page.
 
-- Sites are checked while the window is open and the computer is awake. The panel shows the hours when nobody looked, and so does the client report. If you like, Site Checker keeps the computer awake while it is plugged in. For round-the-clock checks, use the server version below.
+- Sites are checked while the program runs and the computer is awake. You can close the panel. The panel shows the hours when nobody looked, and so does the client report. If you like, Site Checker keeps the computer awake while it is plugged in. For round-the-clock checks, use the server version below.
 - When the computer itself has no internet, the panel says so, and no site counts as down. To find out, the program tries to connect to Cloudflare, Google, and Microsoft when a site does not answer.
 - Sites, settings, and 31 days of history are in `%AppData%\Site Checker`. Copy this folder to move them to another computer. It contains the token of your Telegram bot, so do not share it.
 - The panel is open only to this computer, so it needs no password.
 
-To build it yourself: `GOOS=windows go build -o site-checker.exe ./cmd/site-checker-desktop`. The same program runs on macOS and Linux.
+To build it yourself: `GOOS=windows go build -ldflags -H=windowsgui -o site-checker.exe ./cmd/site-checker-desktop`. The same program runs on macOS and Linux, in a terminal window instead of an icon.
 
 ## Panel
 

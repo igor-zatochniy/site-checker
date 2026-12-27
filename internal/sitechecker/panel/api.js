@@ -65,6 +65,7 @@ export const api = {
   acknowledge: (id) => request('POST', `/incidents/${segment(id)}/acknowledgement`),
   unacknowledge: (id) => request('DELETE', `/incidents/${segment(id)}/acknowledgement`),
   keepAwake: (enabled) => request('PUT', '/settings/keep-awake', { enabled }),
+  startWithComputer: (enabled) => request('PUT', '/settings/start-with-computer', { enabled }),
   incidents: (status, limit, offset = 0) =>
     request('GET', `/incidents?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`),
   report({ from, to, buckets, ids = [] }) {

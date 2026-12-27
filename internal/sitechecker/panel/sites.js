@@ -93,8 +93,8 @@ function banner(all) {
   if (active.length && active.every((row) => isLate(row.monitor))) {
     const last = Math.max(0, ...active.map((row) => format.time(row.monitor.last_checked_at)?.getTime() || 0));
     return hero('late', 'The checks have stopped', last
-      ? `No results since ${format.since(new Date(last))}, so nobody knows how the sites are now. ${onDesktop() ? 'Close Site Checker and start it again.' : 'Restart Site Checker on the server.'}`
-      : onDesktop() ? 'No results at all so far. Close Site Checker and start it again.' : 'No results at all so far. Check that the scheduler and the worker run on the server.');
+      ? `No results since ${format.since(new Date(last))}, so nobody knows how the sites are now. ${onDesktop() ? 'Quit Site Checker and start it again.' : 'Restart Site Checker on the server.'}`
+      : onDesktop() ? 'No results at all so far. Quit Site Checker and start it again.' : 'No results at all so far. Check that the scheduler and the worker run on the server.');
   }
   if (down.length) return downBanner(down);
   if (failing.length) {
@@ -448,7 +448,7 @@ export function sitesView() {
   return shell('Sites', [
     down.length === 1 ? steps(down[0]) : frame.banner.classList.contains('has-strip') ? dayAxis() : null,
     setup(all),
-    awakeQuestion(),
+    computerQuestion(),
     h('div', { class: 'tools', key: 'tools' },
       h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, groups.map(([id, label, total]) =>
         h('button', { type: 'button', class: 'chip', 'aria-pressed': String(list.filter === id), onClick: () => { list.filter = id; changed(); } }, `${label} ${format.number(total)}`))),
@@ -457,7 +457,7 @@ export function sitesView() {
     shown.length ? table(all, shown) : h('div', { class: 'nothing' },
       h('p', {}, list.query ? `No site matches “${list.query}”.` : 'No sites here right now.'),
       h('button', { type: 'button', class: 'link', onClick: () => { Object.assign(list, { filter: 'all', query: '' }); changed(); } }, 'Show all sites')),
-    h('p', { class: 'updated', key: 'updated' }, sameRhythm(all) ? `Every site is checked ${only.monitor.interval_seconds === 60 ? 'once a minute' : `every ${format.duration(only.monitor.interval_seconds * 1000).replace(/^1 /, '')}`}. ` : '', `Updated ${format.ago(state.overviewAt)}.`, awakeLine()),
+    h('p', { class: 'updated', key: 'updated' }, sameRhythm(all) ? `Every site is checked ${only.monitor.interval_seconds === 60 ? 'once a minute' : `every ${format.duration(only.monitor.interval_seconds * 1000).replace(/^1 /, '')}`}. ` : '', `Updated ${format.ago(state.overviewAt)}.`, computerLine()),
     offers(all),
     bulk(all),
   ], frame);
@@ -490,8 +490,8 @@ function oneSite(row) {
             row.status === 'down' ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => copyNote(row, row.news?.outage) }, 'Copy a note for the client'),
             h('a', { class: 'button small quiet', href: `/sites/${row.id}` }, 'History and settings'))),
         dayLog(row, from, now, buckets, outages)),
-      awakeQuestion()),
-    h('p', { class: 'updated', key: 'updated' }, `Updated ${format.ago(state.overviewAt)}.`, awakeLine()),
+      computerQuestion()),
+    h('p', { class: 'updated', key: 'updated' }, `Updated ${format.ago(state.overviewAt)}.`, computerLine()),
   ];
 }
 
@@ -526,36 +526,68 @@ function dayLog(row, from, now, buckets, outages) {
     : h('p', { class: 'hint' }, 'The first results arrive in a few seconds.');
 }
 
-// Sleep: the one thing that stops the checks on a person's own computer
+// What stops the checks on a person's own computer: sleep, and nobody starting
+// the program again
 
-const asleepToday = () => absencesSince(new Date(Date.now() - format.DAY)).some(({ start, end, reason }) => (reason === 'asleep' || reason === 'unknown') && end - start >= 10 * 60_000);
+const COMPUTER = [{
+  setting: 'keep_awake',
+  save: api.keepAwake,
+  after: ['asleep', 'unknown'],
+  question: 'Keep this computer awake?',
+  text: 'While it sleeps, nobody checks your sites. It can stay awake while it is plugged in, with the screen off. Closing the lid still puts it to sleep.',
+  yes: 'Keep it awake',
+  on: 'This computer stays awake while it is plugged in.',
+  off: 'This computer may fall asleep again.',
+  isOff: 'No checks while this computer sleeps.',
+  no: 'Let it sleep',
+}, {
+  setting: 'starts_with_computer',
+  save: api.startWithComputer,
+  after: ['closed'],
+  question: 'Start Site Checker with Windows?',
+  text: 'While it is closed, nobody checks your sites. It can start by itself when you turn on the computer. It stays by the clock and opens no window.',
+  yes: 'Start with Windows',
+  on: 'Site Checker starts with Windows.',
+  off: 'Site Checker does not start by itself any more.',
+  isOff: 'Site Checker does not start by itself.',
+  no: 'Turn off',
+}];
 
-async function keepAwake(enabled) {
+async function changeComputer(option, enabled) {
   try {
-    state.settings = await api.keepAwake(enabled);
+    state.settings = await option.save(enabled);
   } catch (error) {
     say(failure(error, 'This was not saved. Try again.'));
     return;
   }
   changed();
-  say(enabled ? 'This computer stays awake while it is plugged in.' : 'This computer may fall asleep again.');
+  say(enabled ? option.on : option.off);
 }
 
-function awakeQuestion() {
-  const busy = rows().some((row) => row.status === 'down');
-  if (state.settings?.keep_awake !== false || busy || memory.get('closed.awake') || !asleepToday()) return null;
-  return h('section', { class: 'awake', 'aria-labelledby': 'awake-title', key: 'awake' },
-    h('div', {}, h('h2', { id: 'awake-title' }, 'Keep this computer awake?'),
-      h('p', {}, 'While it sleeps, nobody checks your sites. It can stay awake while it is plugged in, with the screen off. Closing the lid still puts it to sleep.')),
+// One question at a time, only after it cost some checks, and never during an
+// outage.
+function openQuestion() {
+  if (rows().some((row) => row.status === 'down')) return null;
+  const lost = absencesSince(new Date(Date.now() - format.DAY)).filter(({ start, end }) => end - start >= 10 * 60_000).map(({ reason }) => reason);
+  return COMPUTER.find(({ setting, after }) => state.settings?.[setting] === false && !memory.get(`closed.${setting}`) && lost.some((reason) => after.includes(reason)));
+}
+
+function computerQuestion() {
+  const option = openQuestion();
+  if (!option) return null;
+  return h('section', { class: 'awake', 'aria-labelledby': 'awake-title', key: option.setting },
+    h('div', {}, h('h2', { id: 'awake-title' }, option.question), h('p', {}, option.text)),
     h('div', { class: 'offer-actions' },
-      h('button', { type: 'button', class: 'button', onClick: () => keepAwake(true) }, 'Keep it awake'),
-      h('button', { type: 'button', class: 'button quiet', onClick: () => { memory.set('closed.awake', '1'); changed(); } }, 'Not now')));
+      h('button', { type: 'button', class: 'button', onClick: () => changeComputer(option, true) }, option.yes),
+      h('button', { type: 'button', class: 'button quiet', onClick: () => { memory.set(`closed.${option.setting}`, '1'); changed(); } }, 'Not now')));
 }
 
-function awakeLine() {
-  const enabled = state.settings?.keep_awake;
-  if (enabled === undefined || awakeQuestion()) return null;
-  return [enabled ? ' This computer stays awake while it is plugged in. ' : ' No checks while this computer sleeps. ',
-    h('button', { type: 'button', class: 'link', onClick: () => keepAwake(!enabled) }, enabled ? 'Let it sleep' : 'Keep it awake')];
+function computerLine() {
+  const asked = openQuestion();
+  return COMPUTER.filter((option) => option !== asked && state.settings?.[option.setting] !== undefined).map((option) => {
+    const enabled = state.settings[option.setting];
+    return [` ${enabled ? option.on : option.isOff} `,
+      h('button', { type: 'button', class: 'link', onClick: () => changeComputer(option, !enabled) }, enabled ? option.no : option.yes), '.'];
+  });
 }
 

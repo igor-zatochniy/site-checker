@@ -30,9 +30,17 @@ func runApplication(parentCtx context.Context, version, commit, buildDate string
 	return runConfigured(parentCtx, cfg, version, commit, buildDate, nil, logger)
 }
 
-// runConfigured runs the program until the context ends. It calls ready with
-// the address of the panel as soon as the panel answers.
-func runConfigured(parentCtx context.Context, cfg Config, version, commit, buildDate string, ready func(address string), logger *slog.Logger) error {
+// startedParts are the parts of the running program that its icon shows and
+// changes.
+type startedParts struct {
+	service   *MonitorService
+	autostart autostart
+	keepAwake *KeepAwake
+}
+
+// runConfigured runs the program until the context ends. It calls ready as soon
+// as the panel answers.
+func runConfigured(parentCtx context.Context, cfg Config, version, commit, buildDate string, ready func(startedParts), logger *slog.Logger) error {
 	if cfg.StorageType == storageTypeFile {
 		var err error
 		if cfg, err = loadAlertSettings(cfg); err != nil {
@@ -110,12 +118,16 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	}
 	var absences *AbsenceLog
 	var keepAwake *KeepAwake
+	var start autostart
 	if repo, ok := repo.(*FileMonitorRepository); ok && cfg.Desktop {
 		absences = OpenAbsenceLog(filepath.Join(cfg.DataDir, absenceFileName), repo.Watching(), repo.AbsencesFromChecks, time.Now(), logger)
 		service.WatchAbsences(absences)
 		if power := newComputerPower(); power != nil {
 			keepAwake = NewKeepAwake(filepath.Join(cfg.DataDir, settingsFileName), power, repo.Watching, logger)
 			api.SetKeepAwake(keepAwake)
+		}
+		if start = newAutostart(); start != nil {
+			api.SetAutostart(start)
 		}
 	}
 	var retentionRepo RetentionRepository
@@ -158,7 +170,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 		cancel()
 	}
 	if cfg.HealthAddr != "" {
-		server, httpDone, err := RunHTTPServer(ctx, cfg, metrics, api, roleEnabled(cfg.AppRole, "api"), BuildReadinessDependencies(cfg, repo, queue), logger)
+		_, httpDone, err := RunHTTPServer(ctx, cfg, metrics, api, roleEnabled(cfg.AppRole, "api"), BuildReadinessDependencies(cfg, repo, queue), logger)
 		if err != nil {
 			return fmt.Errorf("start HTTP server: %w", err)
 		}
@@ -171,7 +183,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 			}
 		}()
 		if ready != nil {
-			ready(server.Addr)
+			ready(startedParts{service: service, autostart: start, keepAwake: keepAwake})
 		}
 	}
 

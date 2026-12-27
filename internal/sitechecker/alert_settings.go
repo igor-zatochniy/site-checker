@@ -20,6 +20,8 @@ var errInvalidTelegramSettings = errors.New("the bot token or the chat ID is mal
 type storedSettings struct {
 	Telegram  *storedTelegram `json:"telegram,omitempty"`
 	KeepAwake bool            `json:"keep_awake,omitempty"`
+	// IconShown means that the person knows where the program is without a window.
+	IconShown bool `json:"icon_shown,omitempty"`
 }
 
 type storedTelegram struct {
