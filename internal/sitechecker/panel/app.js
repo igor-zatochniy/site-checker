@@ -83,7 +83,7 @@ onLeave(async () => {
   try {
     await api.signOut();
   } finally {
-    Object.assign(state, { phase: 'login', sessionEnded: false, overview: null, overviewAt: null, recentIncidents: [] });
+    Object.assign(state, { phase: 'login', sessionEnded: false, overview: null, overviewAt: null, recentIncidents: [], day: null, latest: null });
     history.replaceState(null, '', '/');
     changed();
   }
@@ -155,6 +155,11 @@ async function begin() {
   }
   changed();
 }
+
+// The time of an outage runs without drawing the whole page every second.
+setInterval(() => {
+  for (const node of document.querySelectorAll('[data-since]')) node.textContent = format.stopwatch(Date.now() - Number(node.dataset.since));
+}, 1000);
 
 onChange(render);
 begin();

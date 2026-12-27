@@ -3,6 +3,7 @@ import { api } from './api.js';
 import * as format from './format.js';
 import { changed, memory, state, threshold } from './store.js';
 import { copyAndSay, logo, offer, shell } from './parts.js';
+import { absencesSince, coverage, share } from './day.js';
 
 const PROJECT_URL = 'https://github.com/igor-zatochniy/site-checker';
 
@@ -31,7 +32,7 @@ export async function load() {
   try {
     const data = await api.report({ from, to, buckets, ids: report.chosen ? [...report.chosen] : [] });
     if (version !== report.version) return;
-    report.data = { from, to, items: data.items };
+    report.data = { from, to, items: data.items, absences: data.absences };
   } catch {
     if (version !== report.version) return;
     report.failed = true;
@@ -49,8 +50,9 @@ function start(search) {
 
 // Findings: what a client wants to know first
 
-function findings({ from, to, items }) {
+function findings({ from, to, items, absences }) {
   const until = Math.min(to, Date.now());
+  const begun = new Date(Math.max(from, Math.min(until, ...items.map(({ monitor }) => format.time(monitor.created_at)))));
   const sites = items.map(({ monitor, stats, buckets, incidents }) => {
     const outages = incidents.filter((incident) => incident.failure_count >= threshold()).map((incident) => {
       const start = new Date(Math.max(format.time(incident.first_failure_at), from));
@@ -67,6 +69,8 @@ function findings({ from, to, items }) {
     sites, checked, fell,
     checks: checked.reduce((sum, site) => sum + site.stats.checks_total, 0),
     failures: checked.reduce((sum, site) => sum + site.stats.failed_checks, 0),
+    // On a person's own computer the checks stop when it sleeps.
+    covered: coverage(absencesSince(begun, new Date(until), absences), begun, until),
     slowest: byAnswer[0], fastest: byAnswer.length > 1 ? byAnswer.at(-1) : null,
   };
 }
@@ -74,17 +78,23 @@ function findings({ from, to, items }) {
 const isNight = (date) => date.getHours() >= 22 || date.getHours() < 7;
 const SLOW = 1000;
 
-function headline({ checked, fell }) {
+const WHOLE = 0.99;
+
+function headline({ checked, fell, covered }) {
   const total = checked.length;
+  if (!fell.length && covered < WHOLE) return total === 1 ? 'Your site was up at every check' : 'Your sites were up at every check';
   if (total === 1) return fell.length ? `Your site was down for ${format.duration(fell[0].down)}` : 'Your site stayed up';
   if (!fell.length) return `All ${total <= 10 ? format.word(total).toLowerCase() : format.number(total)} of your sites stayed up`;
   if (fell.length === total) return 'Every one of your sites went down';
   return `${format.word(fell.length)} of your ${total <= 10 ? format.word(total).toLowerCase() : format.number(total)} sites went down`;
 }
 
-function lead({ checks, failures, fell, slowest }) {
+const lead = (found) => `${story(found)}${found.covered < WHOLE ? ` The checks were running ${share(found.covered)} of the time.` : ''}`;
+
+function story({ checks, checked, failures, fell, slowest }) {
   if (!fell.length) {
-    const tail = slowest?.stats.average_latency_ms > SLOW ? 'One site is slow enough to fix now.' : 'Every site also answered fast.';
+    const slow = slowest?.stats.average_latency_ms > SLOW;
+    const tail = checked.length === 1 ? `The site ${slow ? 'is slow enough to fix now' : 'also answered fast'}.` : slow ? 'One site is slow enough to fix now.' : 'Every site also answered fast.';
     return failures ? `${format.number(checks)} checks. ${failures === 1 ? 'One failed, and the site was back right away.' : `${format.number(failures)} failed, and each time the site was back right away.`}` : `${format.number(checks)} checks and not one failure. ${tail}`;
   }
   const longest = fell.flatMap((site) => site.outages).sort((a, b) => b.span - a.span)[0];
@@ -195,7 +205,7 @@ function sheet(data, found, period) {
     h('section', { class: 'sheet-next' }, h('h2', {}, 'What I would do next'),
       editable('Next steps', h('ol', {}, advice(found).map((item) => h('li', {}, item))))),
     h('footer', { class: 'sheet-foot' },
-      h('span', {}, `${format.number(found.checks)} checks, ${period}.`),
+      h('span', {}, `${format.number(found.checks)} checks, ${period}.${found.covered < WHOLE ? ` Checked ${share(found.covered)} of the time.` : ''}`),
       report.signature ? h('a', { href: PROJECT_URL, target: '_blank', rel: 'noopener' }, logo(), 'Checked with Site Checker') : null));
 }
 
@@ -208,7 +218,7 @@ function sitePicker() {
   const total = sites.filter(({ id }) => isChosen(id)).length;
   const set = (ids) => { report.chosen = ids.size === sites.length ? null : ids; changed(); clearTimeout(reloadTimer); reloadTimer = setTimeout(load, 350); };
   return h('details', { class: 'picker' },
-    h('summary', {}, total === sites.length ? `All ${format.plural(total, 'site')}` : `${total} of ${format.plural(sites.length, 'site')}`),
+    h('summary', {}, total === sites.length ? `${total > 1 ? 'All ' : ''}${format.plural(total, 'site')}` : `${total} of ${format.plural(sites.length, 'site')}`),
     h('div', { class: 'picker-list' }, sites.map(({ id, name }) => h('label', { class: 'check', key: id },
       h('input', { type: 'checkbox', checked: isChosen(id), onChange: (event) => { const ids = new Set(sites.map((site) => site.id).filter(isChosen)); if (event.target.checked) ids.add(id); else ids.delete(id); if (ids.size) set(ids); else { event.target.checked = true; } } }),
       h('span', {}, name)))));

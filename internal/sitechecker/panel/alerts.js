@@ -20,8 +20,8 @@ export function rule() {
   if (!alerts) return '';
   const failures = format.plural(alerts.failure_threshold, 'failure');
   if (!alerts.enabled) return `A site counts as down after ${failures} in a row. Messages are not connected yet.`;
-  const repeat = alerts.cooldown_seconds ? `, then at most once in ${format.duration(alerts.cooldown_seconds * 1000)}` : '';
-  return `A message goes to ${places()} after ${failures} in a row${repeat}, and once more when the site is back.`;
+  const repeat = alerts.cooldown_seconds ? ` A reminder follows after ${format.duration(alerts.cooldown_seconds * 1000)}, and then less and less often, until the site is back or somebody is on it.` : '';
+  return `A message goes to ${places()} after ${failures} in a row, and one more when the site is back.${repeat}`;
 }
 
 // What a person can do about a message that did not arrive.

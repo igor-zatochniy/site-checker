@@ -70,6 +70,15 @@ export function duration(span) {
   return plural(Math.round(span / DAY), 'day');
 }
 
+// "6:14", "1:02:14", "3 days": how long an outage lasts right now.
+export function stopwatch(span) {
+  const seconds = Math.max(0, Math.floor(span / 1000));
+  if (seconds >= 2 * 86400) return duration(span);
+  const pad = (value) => String(value).padStart(2, '0');
+  const [hours, minutes, rest] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+  return hours ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
+}
+
 export function ago(date, now = new Date()) {
   const seconds = Math.max(0, Math.round((now - date) / 1000));
   if (seconds < 5) return 'just now';

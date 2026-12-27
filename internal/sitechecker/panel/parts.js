@@ -19,6 +19,8 @@ export const icons = {
   close: () => drawing(20, stroke('M4 4l12 12M16 4L4 16')),
   back: () => drawing(18, stroke('M12 4l-6 6 6 6')),
   out: () => drawing(16, stroke('M7 4H4v12h12v-3M11 4h5v5M16 4l-7 7')),
+  again: () => drawing(20, stroke('M16.4 10.6a6.5 6.5 0 1 1-1.5-4.8'), stroke('M15.6 2.4v3.7h-3.7')),
+  resume: () => drawing(20, stroke('M7 4.500l8.500 5.500L7 15.500z')),
   done: () => drawing(18, stroke('M4 10.500l4 4 8-9')),
 };
 
@@ -36,9 +38,12 @@ export function bars(points, { count = points.length, top = 0, paused = false } 
 }
 
 export function shell(section, content, { banner = null } = {}) {
+  // The top of the page takes the colour of the banner below it.
+  const hero = banner?.classList.contains('hero') ? banner : banner?.querySelector('.hero');
+  const tone = hero && !state.unreachable && !notice() ? [...hero.classList].find((name) => /^hero-(up|down|failing|late|paused)$/.test(name)) : null;
   const open = (state.overview?.items || []).filter((item) => item.open_incident).length;
   const link = (href, name, extra) => h('a', { href, class: 'nav-link', 'aria-current': section === name ? 'page' : null }, name, extra);
-  return h('div', { class: 'shell' },
+  return h('div', { class: `shell${tone ? ` ${tone.replace('hero', 'tone')}` : ''}` },
     h('a', { class: 'skip', href: '#content', onClick: skipToContent }, 'Skip to the content'),
     h('header', { class: 'top' }, h('div', { class: 'wrap top-row' },
       h('a', { class: 'brand', href: '/' }, logo(), h('span', {}, 'Site Checker')),

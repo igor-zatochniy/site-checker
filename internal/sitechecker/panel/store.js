@@ -1,6 +1,9 @@
 import { api } from './api.js';
 import { time } from './format.js';
 
+export const QUARTER = 15 * 60_000;
+export const QUARTERS = 96; // in 24 hours
+
 export const state = {
   phase: 'loading', // loading, login, ready
   authRequired: true,
@@ -9,6 +12,8 @@ export const state = {
   overview: null,
   overviewAt: null,
   recentIncidents: [],
+  day: null, // the last 24 hours of every site
+  latest: null, // more checks of the only site that is down
   unreachable: false,
   busy: new Set(), // monitor ids with a check that a person started
 };
@@ -69,6 +74,13 @@ const roundsMissed = (monitor, last) =>
 // On a person's own computer there is no server to talk about.
 export const onDesktop = () => Boolean(state.settings?.desktop);
 
+// Who takes care of an outage, in words for the middle of a sentence.
+export function takenBy(incident) {
+  const since = time(incident?.acknowledged_at);
+  if (!since) return '';
+  return incident.acknowledged_by ? `${incident.acknowledged_by} is on it` : onDesktop() ? 'you are on it' : 'somebody is on it';
+}
+
 export const findSite = (id) => state.overview?.items.find((item) => item.monitor.id === id);
 
 let refreshing = null;
@@ -89,8 +101,34 @@ async function load() {
     state.unreachable = false;
   } catch (error) {
     if (error.status !== 401) state.unreachable = true;
+    return;
   }
+  // The panel is useful without these two, so they may fail on their own.
+  await Promise.all([loadDay(), loadLatest()].map((part) => part.catch(() => {})));
 }
+
+const DAY_REFRESH = 60_000;
+async function loadDay() {
+  // The first result of a new site shows up at once.
+  const ids = state.overview.items.map((item) => `${item.monitor.id}${item.stats.checks_total ? '' : '?'}`).join();
+  if (state.day?.ids === ids && Date.now() - state.day.at < DAY_REFRESH) return;
+  const to = new Date(Math.ceil(Date.now() / QUARTER) * QUARTER);
+  const from = new Date(to - QUARTERS * QUARTER);
+  const report = await api.report({ from, to, buckets: QUARTERS });
+  state.day = { ids, at: Date.now(), from, to, sites: new Map(report.items.map(({ monitor, buckets }) => [monitor.id, buckets])) };
+}
+
+async function loadLatest() {
+  const down = state.overview.items.filter((item) => statusOf(item) === 'down');
+  const id = down.length === 1 ? down[0].monitor.id : null;
+  if (!id) state.latest = null;
+  else state.latest = { id, checks: (await api.checks(id, QUARTERS)).items.reverse() };
+}
+
+// A check or a pause changes the picture of the day at once.
+export const forgetDay = () => {
+  if (state.day) state.day.at = 0;
+};
 
 const pause = (span) => new Promise((resolve) => setTimeout(resolve, span));
 

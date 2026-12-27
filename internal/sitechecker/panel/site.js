@@ -1,10 +1,12 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { state, changed, refresh, checkNow, statusOf, threshold, isLate, onDesktop, noResult } from './store.js';
+import { state, changed, refresh, checkNow, statusOf, takenBy, isLate, onDesktop, noResult } from './store.js';
 import { bars, copyAndSay, hidden, icons, openDialog, say, shell } from './parts.js';
-import { failure } from './sites.js';
+import { failure, take } from './sites.js';
 import { connected, trouble } from './alerts.js';
+import { clientNote, lastOutage } from './note.js';
+import { absencesSince, coverage, share } from './day.js';
 
 const CHART = 60;
 const PAGE = 100;
@@ -31,7 +33,7 @@ export async function load(id = page.id) {
     Object.assign(page, {
       item: { monitor, open_incident: incidents.items.find((incident) => incident.status === 'open') },
       checks: [...checks.items, ...page.checks.filter((check) => !known.has(check.id))],
-      total: checks.total, incidents: incidents.items, incidentTotal: incidents.total, month: month.items[0], failed: false,
+      total: checks.total, incidents: incidents.items, incidentTotal: incidents.total, month: month.items[0], absences: month.absences, failed: false,
     });
   } catch (error) {
     if (page.id !== id) return;
@@ -60,28 +62,9 @@ function summary(status, monitor, incident) {
   if (status === 'up') return `Answered in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   const { short } = format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds);
   const alerted = format.time(incident.last_alerted_at);
-  const message = alerted && !trouble() ? `, alert at ${format.since(alerted)}` : status === 'down' && !connected() ? ', nobody got a message' : '';
+  const taken = takenBy(incident);
+  const message = taken ? `, ${taken}` : alerted && !trouble() ? `, alert at ${format.since(alerted)}` : status === 'down' && !connected() ? ', nobody got a message' : '';
   return `${short} since ${format.since(format.time(incident.first_failure_at))}${message}`;
-}
-
-// Text for the client, ready to paste into a chat or an email
-
-function clientNote(status, monitor, incident) {
-  const name = format.siteName(monitor.url);
-  if (status === 'down' || status === 'failing') {
-    const start = format.time(incident.first_failure_at);
-    const alerted = format.time(incident.last_alerted_at);
-    return `Your site ${name} stopped answering ${format.when(start)}.${alerted ? ` We noticed ${format.when(alerted)} and are working on it.` : ' We are working on it.'} I will write as soon as it is back.`;
-  }
-  const latest = page.incidents.find((entry) => entry.failure_count >= threshold() && format.time(entry.resolved_at) > Date.now() - format.DAY);
-  if (latest) {
-    const [start, end] = [format.time(latest.first_failure_at), format.time(latest.resolved_at)];
-    return `Your site ${name} is working again. It went down ${format.when(start)} and was back in ${format.duration(end - start)}. We keep watching it.`;
-  }
-  const stats = page.month?.stats;
-  return stats?.checks_total
-    ? `Your site ${name} is working. We checked it ${format.number(stats.checks_total)} times in the last 30 days, and it answered ${format.percent(stats)} of the time.`
-    : `Your site ${name} is working. We check it around the clock.`;
 }
 
 // Actions
@@ -231,6 +214,8 @@ function month() {
   if (!page.month?.stats.checks_total) return null;
   const { buckets } = page.month;
   const start = Date.now() - 30 * format.DAY;
+  const from = new Date(Math.max(start, format.time(page.item.monitor.created_at)));
+  const checked = coverage(absencesSince(from, new Date(), page.absences), from, new Date());
   return h('section', { class: 'month', 'aria-labelledby': 'month-title' },
     h('h2', { id: 'month-title' }, 'Last 30 days'),
     h('ol', { class: 'days' }, buckets.map((bucket, index) => {
@@ -240,7 +225,8 @@ function month() {
       const level = !bucket.checks_total ? 'none' : !bucket.failed_checks ? 'good' : share < 0.02 ? 'some' : 'bad';
       return h('li', { class: `day day-${level}`, title: `24 hours from ${format.moment(from)}: ${text}` }, hidden(`24 hours from ${format.moment(from)}: ${text}`));
     })),
-    h('div', { class: 'days-legend', 'aria-hidden': 'true' }, h('span', {}, '30 days ago'), h('span', {}, 'Orange: some checks failed'), h('span', {}, 'Now')));
+    h('div', { class: 'days-legend', 'aria-hidden': 'true' }, h('span', {}, '30 days ago'), h('span', {}, 'Orange: some checks failed'), h('span', {}, 'Now')),
+    checked < 0.99 ? h('p', { class: 'hint' }, `The checks were running ${share(checked)} of the time. The rest of it this computer was asleep or offline, or Site Checker was closed.`) : null);
 }
 
 function latest(monitor) {
@@ -300,6 +286,7 @@ export function siteView(id, navigate) {
   const status = statusOf(page.item);
   const text = summary(status, monitor, incident);
   const busy = state.busy.has(monitor.id);
+  const free = status === 'down' && connected() && !takenBy(incident);
   const kind = status !== 'paused' && isLate(monitor) ? 'late' : status === 'new' ? 'up' : status;
   const stats = page.month?.stats;
   const stat = (value, term) => h('div', {}, h('dt', {}, term), h('dd', {}, value));
@@ -314,8 +301,9 @@ export function siteView(id, navigate) {
           h('a', { class: 'address', href: monitor.url, target: '_blank', rel: 'noopener noreferrer' }, format.siteName(monitor.url), icons.out(), hidden(' opens in a new tab')),
           h('h1', { tabindex: '-1', 'aria-live': 'polite' }, headline(status, monitor, incident))),
         h('div', { class: 'hero-actions' },
-          status === 'paused' ? null : h('button', { type: 'button', class: 'button dark', onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
-          h('button', { type: 'button', class: 'button line', onClick: () => copyAndSay(clientNote(status, monitor, incident), 'The note is copied. Paste it into a chat or an email.') }, 'Copy a note for the client'),
+          free ? h('button', { type: 'button', class: 'button dark', onClick: () => take([page.item], () => Promise.all([load(), refresh()])) }, 'I am on it') : null,
+          status === 'paused' ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
+          h('button', { type: 'button', class: 'button line', onClick: () => copyAndSay(clientNote(page.item, lastOutage(page.incidents), page.month?.stats), 'The note is copied. Paste it into a chat or an email.') }, 'Copy a note for the client'),
           h('button', { type: 'button', class: status === 'paused' ? 'button dark' : 'button line', onClick: () => setEnabled(status === 'paused') }, status === 'paused' ? 'Resume' : 'Pause'))),
       chart(status, monitor, text))),
     stats ? h('section', { class: 'numbers' }, h('dl', { class: 'wrap' },

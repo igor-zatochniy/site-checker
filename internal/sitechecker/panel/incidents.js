@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { state, changed, findSite, threshold } from './store.js';
+import { state, changed, findSite, takenBy, threshold } from './store.js';
 import { icons, shell } from './parts.js';
 import { connected, openAlerts, rule } from './alerts.js';
 
@@ -35,7 +35,8 @@ function row(incident) {
     h('th', { scope: 'row', role: 'rowheader', class: 'i-site' }, h('a', { href: `/sites/${incident.monitor_id}` }, name)),
     h('td', { role: 'cell', class: 'i-start' }, format.moment(start)),
     h('td', { role: 'cell', class: 'i-span' }, end ? format.sentence(format.duration(end - start)) : h('span', { class: 'status status-down' }, icons.down(), `Not over, ${format.duration(Date.now() - start)}`)),
-    h('td', { role: 'cell', class: 'i-reason' }, format.reason(incident.last_error, 0, site?.monitor.timeout_seconds).short, glitch ? h('span', { class: 'small' }, ' Short glitch') : null),
+    h('td', { role: 'cell', class: 'i-reason' }, format.reason(incident.last_error, 0, site?.monitor.timeout_seconds).short, glitch ? h('span', { class: 'small' }, ' Short glitch') : null,
+      !end && takenBy(incident) ? h('span', { class: 'small' }, `, ${takenBy(incident)}`) : null),
     h('td', { role: 'cell', class: 'i-count right' }, format.number(incident.failure_count), h('span', { class: 'small-label' }, incident.failure_count === 1 ? ' failure' : ' failures')),
     h('td', { role: 'cell', class: 'i-alerts right' }, format.number(incident.alert_count), h('span', { class: 'small-label' }, incident.alert_count === 1 ? ' alert' : ' alerts')));
 }
