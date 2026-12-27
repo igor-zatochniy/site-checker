@@ -12,7 +12,7 @@ const stroke = (d) => h('path', { d, stroke: 'currentColor', 'stroke-width': 2, 
 
 export const icons = {
   up: () => drawing(20, h('circle', { cx: 10, cy: 10, r: 8.6, stroke: 'currentColor', 'stroke-width': 1.8 }), stroke('M6.2 10.4l2.6 2.5 5-5.6')),
-  down: () => drawing(20, h('path', { d: 'M10 1.5L19 18H1z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }), h('path', { d: 'M10 7.5v5M10 15.2v.2', stroke: '#fff', 'stroke-width': 2, 'stroke-linecap': 'round' })),
+  down: () => drawing(20, h('path', { d: 'M10 1.5L19 18H1z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }), h('path', { d: 'M10 7.5v5M10 15.2v.2', class: 'icon-cut', 'stroke-width': 2, 'stroke-linecap': 'round' })),
   failing: () => drawing(20, h('path', { d: 'M10 2.2L18.2 17.200H1.800z', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }), stroke('M10 8v4M10 14.600v.1')),
   paused: () => drawing(20, stroke('M7 5v10M13 5v10')),
   new: () => drawing(20, h('circle', { cx: 10, cy: 10, r: 8.6, stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-dasharray': '3 3' })),
@@ -57,6 +57,7 @@ export function shell(section, content, { banner = null } = {}) {
     h('footer', { class: 'wrap foot' },
       h('span', {}, `Site Checker ${state.settings?.version || ''}`.trim()),
       state.settings?.contact ? h('a', { href: contactLink('Hello! I use Site Checker and have a question: '), target: '_blank', rel: 'noopener' }, `Help from ${contactName()}`) : null,
+      state.overview?.items.length ? h('button', { type: 'button', class: 'link', onClick: () => search() }, 'Search and actions', h('span', { class: 'for-keyboard' }, `, ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K`)) : null,
       state.authRequired ? h('button', { type: 'button', class: 'link', onClick: () => leave() }, 'Sign out') : null));
 }
 
@@ -71,11 +72,15 @@ function unreachable(banner) {
 let topAction = () => null;
 let notice = () => null;
 let leave = () => {};
+let search = () => {};
 export function setTopAction(view) {
   topAction = view;
 }
 export function setNotice(view) {
   notice = view;
+}
+export function onSearch(callback) {
+  search = callback;
 }
 export function onLeave(callback) {
   leave = callback;
@@ -127,8 +132,8 @@ export async function copyAndSay(text, done) {
 }
 
 // The native dialog keeps focus inside, closes on Escape and returns focus.
-export function openDialog(view, { drawer = false, label, onClose } = {}) {
-  const dialog = h('dialog', { class: drawer ? 'dialog drawer' : 'dialog', 'aria-labelledby': label });
+export function openDialog(view, { drawer = false, name = drawer ? 'drawer' : '', label, onClose } = {}) {
+  const dialog = h('dialog', { class: `dialog ${name}`.trim(), 'aria-labelledby': label });
   const controls = { close: () => dialog.close(), update: () => patch(dialog, view(controls)) };
   dialog.addEventListener('close', () => {
     dialog.remove();

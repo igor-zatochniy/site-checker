@@ -2,7 +2,8 @@ import { h, patch } from './dom.js';
 import { api, whenSignedOut } from './api.js';
 import * as format from './format.js';
 import { state, changed, onChange, onDesktop, refresh, statusOf } from './store.js';
-import { hush, onLeave, setNotice, setTopAction } from './parts.js';
+import { hush, onLeave, onSearch, setNotice, setTopAction } from './parts.js';
+import { openCommands } from './command.js';
 import { alertsNotice } from './alerts.js';
 import { loginView } from './login.js';
 import { openAdd, sitesView } from './sites.js';
@@ -54,6 +55,9 @@ function render() {
   document.title = troubled.length
     ? `(${troubled.length}) ${troubled.length === 1 ? `${format.siteName(troubled[0].monitor.url)} is down` : 'sites are down'}, Site Checker`
     : `${section}, Site Checker`;
+  // The frame of a window without tabs takes the colour of the banner.
+  const tone = document.querySelector('.shell')?.className.match(/tone-(\w+)/)?.[1];
+  document.querySelector('meta[name=theme-color]').content = { up: '#2137e8', down: '#ff6b2c', failing: '#ffd3bf', late: '#10132b' }[tone] || getComputedStyle(document.body).backgroundColor;
   const icon = document.querySelector('link[rel=icon]');
   const wanted = troubled.length ? '/assets/icon-down.svg' : '/assets/icon.svg';
   if (icon.getAttribute('href') !== wanted) icon.setAttribute('href', wanted);
@@ -90,6 +94,7 @@ onLeave(async () => {
 });
 
 setNotice(alertsNotice);
+onSearch(() => openCommands(navigate));
 setTopAction(() => (state.overview?.items.length ? h('button', { type: 'button', class: 'button', onClick: openAdd }, 'Add sites') : null));
 
 document.addEventListener('click', (event) => {
@@ -100,6 +105,12 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('keydown', (event) => {
+  // By the place of the key, so that it works in every keyboard layout.
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.code === 'KeyK' && state.phase === 'ready' && state.overview?.items.length) {
+    event.preventDefault();
+    if (!document.querySelector('dialog[open]')) openCommands(navigate);
+    return;
+  }
   if (state.phase !== 'ready' || event.metaKey || event.ctrlKey || event.altKey || document.querySelector('dialog[open]')) return;
   if (event.target.closest('input, textarea, select, [contenteditable]')) return;
   const find = document.getElementById('find');

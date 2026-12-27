@@ -10,7 +10,7 @@ import { openNote } from './note.js';
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
 const ORDER = { down: 0, failing: 1, new: 2, up: 3, paused: 4 };
-const LABELS = { down: 'Down', failing: 'Failing', new: 'Checking', up: 'Up', paused: 'Paused' };
+export const LABELS = { down: 'Down', failing: 'Failing', new: 'Checking', up: 'Up', paused: 'Paused' };
 const GROUPS = [['all', 'All'], ['down', 'Down'], ['up', 'Up'], ['paused', 'Paused']];
 const inGroup = (status, group) => group === 'all' || group === status || (group === 'down' && status === 'failing') || (group === 'up' && status === 'new');
 
@@ -22,7 +22,7 @@ const COLUMNS = {
   uptime: (row) => (row.stats.checks_total ? row.stats.uptime_percent : 101),
 };
 
-function rows() {
+export function rows() {
   const yesterday = Date.now() - format.DAY;
   const all = state.overview.items.map((item) => ({
     ...item,
@@ -203,7 +203,7 @@ function recap(all) {
 
 // Actions
 
-async function check(targets) {
+export async function check(targets) {
   const results = await inParallel(targets, (row) => checkNow(row.monitor));
   forgetDay();
   await refresh();
@@ -222,7 +222,7 @@ async function check(targets) {
 const lowerFirst = (text) => text[0].toLowerCase() + text.slice(1);
 export const failure = (error, fallback) => (error.code === 'unreachable' ? `${onDesktop() ? 'Site Checker is closed' : 'The server does not answer'}. Nothing was changed.` : fallback);
 
-async function setEnabled(targets, enabled, { undo = true } = {}) {
+export async function setEnabled(targets, enabled, { undo = true } = {}) {
   const results = await inParallel(targets, (row) => api.change(row.id, { enabled }));
   const changedRows = targets.filter((_, index) => !results[index].error);
   list.picked.clear();
