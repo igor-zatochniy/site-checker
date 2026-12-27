@@ -49,11 +49,12 @@ func TestReleaseImageWaitsForIntegrationAndReusesScannedImage(t *testing.T) {
 		t.Fatal("release job does not preserve immutable manifests, SBOM, and checksums in a GitHub release")
 	}
 	windowsStart := strings.Index(workflow, "\n  windows:\n")
-	if windowsStart < 0 || windowsStart > dockerStart || !strings.Contains(workflow[integrationStart:], "needs: [test, windows]") {
-		t.Fatal("release does not wait until the Windows app was started on Windows")
+	if windowsStart < 0 || windowsStart > dockerStart || !strings.Contains(workflow[integrationStart:], "needs: [test, windows, server]") {
+		t.Fatal("release does not wait until the programs were started on Windows and on a server")
 	}
-	if strings.Contains(dockerJob, "go build") || !strings.Contains(dockerJob, "site-checker-${RELEASE_TAG}-windows.exe") {
-		t.Fatal("release does not publish the Windows app that was tested")
+	if strings.Contains(dockerJob, "go build") || !strings.Contains(dockerJob, "site-checker-${RELEASE_TAG}-windows.exe") ||
+		!strings.Contains(dockerJob, "dist/site-checker-linux-amd64") || !strings.Contains(dockerJob, "dist/site-checker-linux-arm64") {
+		t.Fatal("release does not publish the programs that were tested")
 	}
 	if !strings.Contains(workflow, "run: go mod verify") || !strings.Contains(workflow, "run: go mod tidy -diff") {
 		t.Fatal("CI does not verify module integrity and tidiness")

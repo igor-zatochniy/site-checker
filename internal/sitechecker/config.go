@@ -122,6 +122,10 @@ type Config struct {
 	PanelContactName          string
 	PanelContactURL           string
 	PanelURL                  string
+	HTTPSDomain               string
+	HTTPSAddr                 string
+	HTTPSRedirectAddr         string
+	ACMEDirectoryURL          string
 }
 
 // AlertChannels lists where alerts go. An empty list means that nobody gets
@@ -135,6 +139,12 @@ func (c Config) AlertChannels() []string {
 		channels = append(channels, alertChannelWebhook)
 	}
 	return channels
+}
+
+// OneProcess means that this process does everything and owns its files, as on a
+// person's own computer or on one small server.
+func (c Config) OneProcess() bool {
+	return c.StorageType == storageTypeFile
 }
 
 func LoadConfig() (Config, error) {
@@ -236,7 +246,22 @@ func LoadConfig() (Config, error) {
 	if err := validateContactURL(cfg.PanelContactURL); err != nil {
 		errs = append(errs, fmt.Errorf("PANEL_CONTACT_URL: %w", err))
 	}
+	cfg.HTTPSDomain = strings.ToLower(envString("HTTPS_DOMAIN", ""))
+	cfg.HTTPSAddr = envString("HTTPS_ADDR", ":443")
+	cfg.HTTPSRedirectAddr = envString("HTTPS_REDIRECT_ADDR", ":80")
+	cfg.ACMEDirectoryURL = envString("ACME_DIRECTORY_URL", "")
+	if cfg.HTTPSDomain != "" {
+		if err := validateDomain(cfg.HTTPSDomain); err != nil {
+			errs = append(errs, fmt.Errorf("HTTPS_DOMAIN: %w", err))
+		}
+		if cfg.DataDir == "" {
+			errs = append(errs, errors.New("DATA_DIR is required with HTTPS_DOMAIN: the certificate has to survive a restart"))
+		}
+	}
 	cfg.PanelURL = strings.TrimRight(envString("PANEL_URL", ""), "/")
+	if cfg.PanelURL == "" && cfg.HTTPSDomain != "" {
+		cfg.PanelURL = "https://" + cfg.HTTPSDomain
+	}
 	if cfg.PanelURL != "" {
 		if err := validateHTTPURLShape(cfg.PanelURL); err != nil {
 			errs = append(errs, fmt.Errorf("PANEL_URL: %w", err))
@@ -314,10 +339,15 @@ func LoadConfig() (Config, error) {
 			errs = append(errs, errors.New("RETENTION_ENABLED=true requires APP_ROLE=all or APP_ROLE=scheduler"))
 		}
 	}
-	if cfg.AppEnv == "production" && cfg.StorageType != "postgres" {
-		errs = append(errs, errors.New("STORAGE_TYPE=postgres is required in production"))
+	// One process with its own files needs no other services: it is the smallest
+	// installation that keeps everything.
+	if cfg.OneProcess() && cfg.QueueType != "memory" {
+		errs = append(errs, errors.New("QUEUE_TYPE=memory is required when STORAGE_TYPE=file, because one process does everything"))
 	}
-	if cfg.AppEnv == "production" && roleEnabled(cfg.AppRole, "scheduler") && cfg.QueueType != "rabbitmq" {
+	if cfg.AppEnv == "production" && cfg.StorageType == "memory" {
+		errs = append(errs, errors.New("STORAGE_TYPE=postgres or STORAGE_TYPE=file is required in production"))
+	}
+	if cfg.AppEnv == "production" && roleEnabled(cfg.AppRole, "scheduler") && cfg.QueueType != "rabbitmq" && !cfg.OneProcess() {
 		errs = append(errs, errors.New("QUEUE_TYPE=rabbitmq is required for scheduler-enabled production roles"))
 	}
 	if cfg.AppEnv == "production" && cfg.QueueType == "rabbitmq" &&
@@ -325,7 +355,7 @@ func LoadConfig() (Config, error) {
 		rabbitMQHeartbeatDisabled(cfg.RabbitMQURL) {
 		errs = append(errs, errors.New("RABBITMQ_URL heartbeat must be greater than zero in production"))
 	}
-	if cfg.AppEnv == "production" && cfg.AppRole == "all" && !cfg.RetentionEnabled {
+	if cfg.AppEnv == "production" && cfg.AppRole == "all" && !cfg.RetentionEnabled && !cfg.OneProcess() {
 		errs = append(errs, errors.New("RETENTION_ENABLED=true is required for APP_ROLE=all in production"))
 	}
 	if cfg.AppEnv == "production" && cfg.EnablePprof {

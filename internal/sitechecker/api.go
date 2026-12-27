@@ -33,6 +33,8 @@ type APIHandler struct {
 	telegram       *TelegramClient
 	keepAwake      *KeepAwake
 	autostart      autostart
+	wrongKeys      chan struct{}
+	wrongKeyPause  time.Duration
 }
 
 func NewAPIHandler(service *MonitorService, apiKey string, logger *slog.Logger) *APIHandler {
@@ -49,6 +51,8 @@ func NewAPIHandlerWithTimeout(service *MonitorService, apiKey string, logger *sl
 		logger:         logger,
 		requestTimeout: requestTimeout,
 		crossOrigin:    http.NewCrossOriginProtection(),
+		wrongKeys:      make(chan struct{}, wrongKeysAtOnce),
+		wrongKeyPause:  wrongKeyPause,
 	}
 	if apiKey != "" {
 		handler.sessions = newSessionSigner(apiKey)

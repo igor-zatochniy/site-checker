@@ -613,7 +613,8 @@ paths:
       summary: Exchange the API key for a session cookie
       description: >-
         The cookie is HttpOnly and SameSite=Strict. Over HTTPS it is also Secure and named
-        `__Host-site_checker_session`. Requests from other websites are rejected.
+        `__Host-site_checker_session`. Requests from other websites are rejected. The answer to a
+        wrong key takes a second, and 429 means that too many wrong keys came at the same moment.
       operationId: createSession
       security: []
       requestBody:
@@ -648,6 +649,12 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/CrossOrigin"
+        "429":
+          description: Too many wrong keys at the same moment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
     delete:
       tags: [Session]
       summary: Remove the session cookie

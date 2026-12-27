@@ -193,6 +193,91 @@ jobs:
           path: dist/site-checker-windows.exe
           if-no-files-found: error
 
+  server:
+    name: Build and try the server program
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Build the program
+        env:
+          CGO_ENABLED: "0"
+          VERSION: ${{ github.ref_name }}
+          BUILD_DATE: ${{ github.event.head_commit.timestamp }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            GOARCH="${arch}" go build -trimpath \
+              -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${GITHUB_SHA} -X main.buildDate=${BUILD_DATE:-unknown}" \
+              -o "dist/site-checker-linux-${arch}" .
+          done
+          go build -ldflags "-X main.version=v999.0.0" -o "${RUNNER_TEMP}/site-checker-next" .
+
+      - name: Install it on this server, update it, and remove it
+        run: |
+          set -euo pipefail
+          trap 'sudo journalctl -u site-checker -n 40 --no-pager' ERR
+          sudo ./dist/site-checker-linux-amd64 install | tee installed.txt
+          password="$(sed -n 's/^ *Password: *//p' installed.txt)"
+          test "${#password}" -ge 24
+          address=http://127.0.0.1:8080
+          ask() { curl -fsS -H "X-API-Key: ${password}" "$@"; }
+          sites() { ask "${address}/api/v1/overview"; }
+          curl -s -o /dev/null -w '%{http_code}' "${address}/api/v1/overview" | grep -x 401
+          ask -X POST "${address}/api/v1/monitors" \
+            -d '{"url":"https://example.com/","interval_seconds":60,"timeout_seconds":10,"expected_status":200}'
+          for _ in $(seq 1 30); do
+            if sites | grep -q '"last_status_code":200'; then break; fi
+            sleep 1
+          done
+          sites | grep '"last_status_code":200'
+          # Nobody but the administrator reads the password or the sites.
+          test "$(sudo stat -c '%a %U' /etc/site-checker/site-checker.env)" = '600 root'
+          if cat /var/lib/site-checker/sites.json; then exit 1; fi
+          # The worst way to stop: no goodbye at all.
+          sudo systemctl kill -s KILL site-checker
+          for _ in $(seq 1 30); do
+            if curl -fsS "${address}/healthz"; then break; fi
+            sleep 1
+          done
+          sites | grep -q 'https://example.com/'
+          # An update keeps the sites and the password.
+          sudo "${RUNNER_TEMP}/site-checker-next" install | tee updated.txt
+          grep -q 'updated to 999.0.0' updated.txt
+          test "$(site-checker version)" = 'v999.0.0'
+          ask "${address}/api/v1/settings" | grep -q 'v999.0.0'
+          sites | grep -q 'https://example.com/'
+          # The locked-down service may use the ports 80 and 443.
+          printf 'HTTPS_DOMAIN=checks.example.com\nACME_DIRECTORY_URL=http://127.0.0.1:1/\n' \
+            | sudo tee -a /etc/site-checker/site-checker.env > /dev/null
+          sudo systemctl restart site-checker
+          for _ in $(seq 1 30); do
+            if curl -fsS "${address}/healthz"; then break; fi
+            sleep 1
+          done
+          curl -sS -o /dev/null -w '%{redirect_url}\n' -H 'Host: checks.example.com' http://127.0.0.1/incidents \
+            | grep -x 'https://checks.example.com/incidents'
+          systemd-analyze security site-checker --no-pager | tail -n 1
+          sudo site-checker uninstall
+          if curl -fsS "${address}/healthz"; then exit 1; fi
+          sudo test -f /var/lib/site-checker/sites.json
+
+      - name: Keep the program for the release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site-checker-linux
+          path: dist/site-checker-linux-*
+          if-no-files-found: error
+
   docker:
     name: Build container
     runs-on: ubuntu-latest
@@ -285,6 +370,13 @@ jobs:
           name: site-checker-windows
           path: dist/windows
 
+      - name: Take the server program that was tested
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: site-checker-linux
+          path: dist
+
       - name: Render immutable Kubernetes release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -327,6 +419,8 @@ jobs:
             cd dist
             sha256sum \
               "site-checker-${RELEASE_TAG}-windows.exe" \
+              site-checker-linux-amd64 \
+              site-checker-linux-arm64 \
               "site-checker-kubernetes-${RELEASE_TAG}.yaml" \
               "site-checker-alerts-${RELEASE_TAG}.yaml" \
               "site-checker-managed-backends-egress-${RELEASE_TAG}.yaml" \
@@ -342,6 +436,8 @@ jobs:
           name: site-checker-kubernetes-${{ github.ref_name }}
           path: |
             dist/site-checker-${{ github.ref_name }}-windows.exe
+            dist/site-checker-linux-amd64
+            dist/site-checker-linux-arm64
             dist/site-checker-kubernetes-${{ github.ref_name }}.yaml
             dist/site-checker-alerts-${{ github.ref_name }}.yaml
             dist/site-checker-managed-backends-egress-${{ github.ref_name }}.yaml
@@ -369,6 +465,8 @@ jobs:
             --notes-file dist/release-notes.md \
             --title "${title}" \
             "dist/site-checker-${RELEASE_TAG}-windows.exe" \
+            dist/site-checker-linux-amd64 \
+            dist/site-checker-linux-arm64 \
             "dist/site-checker-kubernetes-${RELEASE_TAG}.yaml" \
             "dist/site-checker-alerts-${RELEASE_TAG}.yaml" \
             "dist/site-checker-managed-backends-egress-${RELEASE_TAG}.yaml" \
@@ -379,7 +477,7 @@ jobs:
   integration:
     name: Integration tests
     runs-on: ubuntu-latest
-    needs: [test, windows]
+    needs: [test, windows, server]
     steps:
       - name: Check out repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

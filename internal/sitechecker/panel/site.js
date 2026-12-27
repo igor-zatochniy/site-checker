@@ -228,7 +228,7 @@ function month() {
       return h('li', { class: `day day-${level}`, title: `24 hours from ${format.moment(from)}: ${text}` }, hidden(`24 hours from ${format.moment(from)}: ${text}`));
     })),
     h('div', { class: 'days-legend', 'aria-hidden': 'true' }, h('span', {}, '30 days ago'), h('span', {}, 'Orange: some checks failed'), h('span', {}, 'Now')),
-    checked < 0.99 ? h('p', { class: 'hint' }, `The checks were running ${share(checked)} of the time. The rest of it this computer was asleep or offline, or Site Checker was closed.`) : null);
+    checked < 0.99 ? h('p', { class: 'hint' }, `The checks were running ${share(checked)} of the time. The rest of it ${onDesktop() ? 'this computer was asleep or offline, or Site Checker was closed' : 'the server was offline or Site Checker did not run'}.`) : null);
 }
 
 function latest(monitor) {

@@ -14,7 +14,7 @@ async function signIn(event, enter) {
   event.preventDefault();
   if (form.busy) return;
   const key = cleanKey(form.key);
-  if (!key) return fail('Paste your API key.');
+  if (!key) return fail('Enter the password.');
   form.busy = true;
   form.error = '';
   changed();
@@ -24,7 +24,8 @@ async function signIn(event, enter) {
     enter();
   } catch (error) {
     form.busy = false;
-    if (error.status === 401) fail('Wrong key. Check that you copied all of it.');
+    if (error.status === 401) fail('Wrong password. Check that you copied all of it.');
+    else if (error.status === 429) fail('Too many wrong passwords at the moment. Try again in a few seconds.');
     else if (error.status === 403) fail('The server refused the request. Open the panel at its own address and try again.');
     else fail('The server does not answer. Check the connection and try again.');
   }
@@ -58,7 +59,7 @@ export function loginView(enter) {
         // Password managers need a user name to save the key under.
         h('input', { type: 'text', name: 'username', autocomplete: 'username', value: 'site-checker', hidden: true, readonly: true, tabindex: '-1', 'aria-hidden': 'true' }),
         h('div', { class: 'field' },
-          h('label', { for: 'key' }, 'API key'),
+          h('label', { for: 'key' }, 'Password'),
           h('div', { class: 'with-button' },
             h('input', {
               id: 'key', name: 'password', type: form.visible ? 'text' : 'password', autocomplete: 'current-password',
@@ -66,14 +67,15 @@ export function loginView(enter) {
               'aria-invalid': form.error ? 'true' : null, 'aria-describedby': 'key-error',
               onInput: (event) => { form.key = event.target.value; if (form.error) { form.error = ''; changed(); } },
             }),
-            h('button', { type: 'button', 'aria-pressed': String(form.visible), 'aria-label': 'Show the key', onClick: () => { form.visible = !form.visible; changed(); } }, form.visible ? 'Hide' : 'Show')),
+            h('button', { type: 'button', 'aria-pressed': String(form.visible), 'aria-label': 'Show the password', onClick: () => { form.visible = !form.visible; changed(); } }, form.visible ? 'Hide' : 'Show')),
           h('span', { id: 'key-error', class: 'error', role: 'alert' }, form.error)),
         h('label', { class: 'check' },
           h('input', { type: 'checkbox', checked: form.remember, onChange: (event) => { form.remember = event.target.checked; } }),
           h('span', {}, 'Keep me signed in for 30 days')),
         h('button', { type: 'submit', class: 'button big' }, form.busy ? 'Signing in' : 'Sign in'),
-        isExposed() ? h('p', { class: 'note' }, 'This page is open without HTTPS, so others on the network can read the key. Turn on HTTPS on the server first.') : null,
+        isExposed() ? h('p', { class: 'note' }, 'This page is open without HTTPS, so others on the network can read the password. Turn on HTTPS on the server first.') : null,
         h('details', {},
-          h('summary', {}, 'Where do I find the key?'),
-          h('p', {}, 'On the server where Site Checker runs, open the .env file and copy the line that starts with API_KEY. If someone installed Site Checker for you, ask them.')))));
+          h('summary', {}, 'Where do I find the password?'),
+          h('p', {}, 'The installation showed it once. To see it again, run on the server: ', h('code', {}, 'sudo site-checker password')),
+          h('p', {}, 'With Docker it is the line API_KEY in the .env file. If someone installed Site Checker for you, ask them.')))));
 }

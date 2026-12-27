@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/igor-zatochniy/site-checker/actions/workflows/ci.yml/badge.svg)](https://github.com/igor-zatochniy/site-checker/actions/workflows/ci.yml)
 
-Site Checker is a website monitoring platform written in Go. It comes with a browser panel and a REST API, schedules checks, processes jobs with workers, stores history in PostgreSQL, publishes check jobs through RabbitMQ, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
+Site Checker is a website monitoring platform written in Go. It comes with a browser panel and a REST API, schedules checks, stores history, sends alerts, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
 
 ![The panel: one site is down, the rest are up](docs/panel.png)
 
@@ -20,12 +20,33 @@ To update, download the new file and start it: it closes the old version and tak
 
 The program is not signed yet, so Windows may show "Windows protected your PC". Press **More info**, then **Run anyway**. The checksum of the file is on the release page.
 
-- Sites are checked while the program runs and the computer is awake. You can close the panel. The panel shows the hours when nobody looked, and so does the client report. If you like, Site Checker keeps the computer awake while it is plugged in. For round-the-clock checks, use the server version below.
+- Sites are checked while the program runs and the computer is awake. You can close the panel. The panel shows the hours when nobody looked, and so does the client report. If you like, Site Checker keeps the computer awake while it is plugged in. For round-the-clock checks, use [a server](#your-own-server).
 - When the computer itself has no internet, the panel says so, and no site counts as down. To find out, the program tries to connect to Cloudflare, Google, and Microsoft when a site does not answer.
 - Sites, settings, and 31 days of history are in `%AppData%\Site Checker`. Copy this folder to move them to another computer. It contains the token of your Telegram bot, so do not share it.
 - The panel is open only to this computer, so it needs no password.
 
 To build it yourself: `GOOS=windows go build -ldflags -H=windowsgui -o site-checker.exe ./cmd/site-checker-desktop`. The same program runs on macOS and Linux, in a terminal window instead of an icon.
+
+## Your own server
+
+One small server is enough, and it checks your sites around the clock. Site Checker needs no database there and no Docker: it is one program that keeps everything in its own folder. From version 0.5.0 on, run this on a Linux server (Ubuntu, Debian, or another one with systemd):
+
+```bash
+curl -fLo site-checker "https://github.com/igor-zatochniy/site-checker/releases/latest/download/site-checker-linux-$(dpkg --print-architecture)"
+chmod +x site-checker
+sudo ./site-checker install --domain checks.example.com
+```
+
+The command shows the address of the panel and its password. The domain must already lead to the server, and the firewall must let in the ports 80 and 443: Site Checker gets a free certificate from Let's Encrypt and renews it by itself.
+
+- **No domain?** Leave out `--domain`. The panel is then open only on the server itself, and the command shows how to open it from your computer through SSH.
+- **There is nginx or another web server?** Add `--behind-proxy`. The command shows the lines for nginx.
+- **To update,** download the new program and run `sudo ./site-checker install`. The sites, the settings, and the password stay.
+- **To see the password again,** run `sudo site-checker password`. To remove the program, run `sudo site-checker uninstall`: the sites and their history stay in `/var/lib/site-checker`.
+- **Settings** from the [list below](#configuration) go to `/etc/site-checker/site-checker.env`. What the program says: `journalctl -u site-checker`.
+- The service runs as a user of its own, cannot change anything outside its folder, and has no rights of the administrator except to open the ports 80 and 443. Wrong passwords are answered slowly.
+
+For several copies behind a load balancer, there is the version with PostgreSQL and RabbitMQ: see [Architecture](#architecture) and [Kubernetes](#kubernetes).
 
 ## Panel
 
@@ -120,7 +141,7 @@ STORAGE_TYPE=memory|file|postgres
 QUEUE_TYPE=memory|rabbitmq
 ```
 
-`file` keeps everything in the folder from `DATA_DIR` and serves one process; the Windows app uses it. Without `DATABASE_URL` or `RABBITMQ_URL`, the `all` role can use file and in-memory backends only in `local`, `development`, or `demo` environments. Production requires PostgreSQL, while split scheduler and worker roles additionally require RabbitMQ.
+`file` keeps everything in the folder from `DATA_DIR` and serves one process that does everything, with the in-memory queue: the Windows app and [a small server](#your-own-server) use it. Several processes need PostgreSQL, and split scheduler and worker roles additionally require RabbitMQ. The in-memory storage forgets everything and works only in `local`, `development`, or `demo` environments.
 
 ```mermaid
 flowchart LR
@@ -455,8 +476,11 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | --- | --- | --- |
 | `APP_ENV` | `production` | Strict runtime environment: `production`, `local`, `development`, or `demo`. Unknown values fail startup; `demo` enables built-in demo seed links. |
 | `APP_ROLE` | `all` | Runtime role: `all`, `api`, `scheduler`, `worker`, or `alert-dispatcher`. |
-| `STORAGE_TYPE` | `memory` or `postgres` when `DATABASE_URL` is set | Storage backend: `memory`, `file`, or `postgres`. Production and split `api`/`scheduler`/`worker` roles require PostgreSQL. |
-| `DATA_DIR` | empty | Folder for `STORAGE_TYPE=file`. |
+| `STORAGE_TYPE` | `memory` or `postgres` when `DATABASE_URL` is set | Storage backend: `memory`, `file`, or `postgres`. Production needs `file` for one process or `postgres`; split `api`/`scheduler`/`worker` roles require PostgreSQL. |
+| `DATA_DIR` | empty | Folder for `STORAGE_TYPE=file` and for the certificate of `HTTPS_DOMAIN`. |
+| `HTTPS_DOMAIN` | empty | Domain of the panel, such as `checks.example.com`. The program answers there itself, with a certificate from Let's Encrypt, whose [terms](https://letsencrypt.org/repository/) you accept this way. |
+| `HTTPS_ADDR`, `HTTPS_REDIRECT_ADDR` | `:443`, `:80` | Where `HTTPS_DOMAIN` is served, and where plain HTTP is redirected to it. |
+| `ACME_DIRECTORY_URL` | Let's Encrypt | Another certificate authority that speaks ACME. |
 | `DATABASE_URL` | empty | PostgreSQL connection string. Required for `STORAGE_TYPE=postgres`. |
 | `DATABASE_OPERATION_TIMEOUT` | `15s` | Upper bound for each PostgreSQL runtime operation and API request business logic. The HTTP response write timeout is always configured with an additional safety margin. |
 | `DATABASE_MIGRATION_TIMEOUT` | `2m` | Upper bound for PostgreSQL pool initialization and startup migrations. |

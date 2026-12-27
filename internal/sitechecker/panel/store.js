@@ -157,7 +157,7 @@ export async function checkNow(monitor) {
   }
 }
 
-export const noResult = (fallback) => (state.overview?.offline ? 'This computer is offline, so nothing was checked.' : fallback);
+export const noResult = (fallback) => (state.overview?.offline ? `${onDesktop() ? 'This computer' : 'The server'} is offline, so nothing was checked.` : fallback);
 
 // Runs a task for each item, a few at a time, and keeps the order of results.
 export async function inParallel(items, task, width = 4) {

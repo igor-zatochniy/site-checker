@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import * as format from './format.js';
-import { QUARTER, QUARTERS, state, threshold } from './store.js';
+import { QUARTER, QUARTERS, onDesktop, state, threshold } from './store.js';
 
 // The last 24 hours in quarters of an hour. A quarter without a single check
 // stays empty: nobody knows how the sites were then.
@@ -31,7 +31,8 @@ export function coverage(absences, from, to) {
 export const share = (part) => (part >= 0.995 ? '100%' : `${Math.max(1, Math.floor(part * 100))}%`);
 
 const ABSENT = { asleep: 'Computer asleep', closed: 'Site Checker closed', offline: 'No internet', unknown: 'Nothing was checked' };
-export const absentText = (reason) => ABSENT[reason] || ABSENT.unknown;
+const ABSENT_SERVER = { ...ABSENT, asleep: 'Server paused', closed: 'Site Checker stopped' };
+export const absentText = (reason) => (onDesktop() ? ABSENT : ABSENT_SERVER)[reason] || ABSENT.unknown;
 
 const bar = (index, height) => `M${index * 10} 100v-${height}h7v${height}z`;
 

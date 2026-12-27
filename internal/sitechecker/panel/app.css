@@ -503,6 +503,7 @@ body:has(.bulk) #toasts { bottom: 96px; }
 .login-form { width: min(420px, 100%); display: grid; gap: 20px; }
 .login-form h1 { font-size: 40px; }
 .login-form details p { color: var(--text); }
+.login-form details p + p { margin-top: 8px; }
 
 /* Client report */
 

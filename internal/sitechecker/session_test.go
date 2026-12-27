@@ -18,6 +18,7 @@ func newPanelTestServer(t *testing.T, apiKey string) (*httptest.Server, *APIHand
 	repo := NewInMemoryMonitorRepository(NewNetworkPolicy(testCheckerConfig(t)))
 	service := NewMonitorService(repo, nil, NewMetrics("test", "test", "test", 0), AlertPolicy{}, logger)
 	handler := NewAPIHandler(service, apiKey, logger)
+	handler.wrongKeyPause = time.Millisecond
 	mux := http.NewServeMux()
 	handler.Register(mux)
 	RegisterPanel(mux)
@@ -91,6 +92,26 @@ func TestSessionRejectsWrongKey(t *testing.T) {
 			t.Fatalf("body %s: status = %d, cookies = %v", body, resp.StatusCode, resp.Cookies())
 		}
 	}
+}
+
+func TestGuessingKeysIsSlow(t *testing.T) {
+	server, handler := newPanelTestServer(t, testPanelAPIKey)
+	handler.wrongKeyPause = 50 * time.Millisecond
+	started := time.Now()
+	resp := panelRequest(t, server, http.MethodPost, "/api/v1/session", `{"api_key":"wrong"}`, nil)
+	if took := time.Since(started); resp.StatusCode != http.StatusUnauthorized || took < handler.wrongKeyPause {
+		t.Fatalf("status = %d after %s", resp.StatusCode, took)
+	}
+
+	for range wrongKeysAtOnce {
+		handler.wrongKeys <- struct{}{}
+	}
+	resp = panelRequest(t, server, http.MethodPost, "/api/v1/session", `{"api_key":"wrong"}`, nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("status with many wrong keys = %d", resp.StatusCode)
+	}
+	// Somebody who guesses does not lock out the owner.
+	signIn(t, server, `{"api_key":"`+testPanelAPIKey+`"}`, nil)
 }
 
 func TestRememberedSessionOverHTTPSUsesHostCookie(t *testing.T) {

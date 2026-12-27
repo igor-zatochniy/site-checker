@@ -88,13 +88,13 @@ function banner(all) {
     return hero('late', 'Site Checker is closed', 'Nobody checks your sites now. Start it again, and this page goes on by itself.');
   }
   if (state.overview.offline && active.length) {
-    return hero('late', 'This computer is offline', 'Your sites may be fine. The checks go on as soon as the internet is back.');
+    return hero('late', `${onDesktop() ? 'This computer' : 'The server'} is offline`, 'Your sites may be fine. The checks go on as soon as the internet is back.');
   }
   if (active.length && active.every((row) => isLate(row.monitor))) {
     const last = Math.max(0, ...active.map((row) => format.time(row.monitor.last_checked_at)?.getTime() || 0));
     return hero('late', 'The checks have stopped', last
       ? `No results since ${format.since(new Date(last))}, so nobody knows how the sites are now. ${onDesktop() ? 'Quit Site Checker and start it again.' : 'Restart Site Checker on the server.'}`
-      : onDesktop() ? 'No results at all so far. Quit Site Checker and start it again.' : 'No results at all so far. Check that the scheduler and the worker run on the server.');
+      : onDesktop() ? 'No results at all so far. Quit Site Checker and start it again.' : 'No results at all so far. Restart Site Checker on the server. If its parts run separately, check the scheduler and the worker.');
   }
   if (down.length) return downBanner(down);
   if (failing.length) {

@@ -1,6 +1,7 @@
 package sitechecker
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -18,6 +19,8 @@ const (
 	sessionTokenVersion     = "v1"
 	browserSessionTTL       = 12 * time.Hour
 	rememberedSessionTTL    = 30 * 24 * time.Hour
+	wrongKeyPause           = time.Second
+	wrongKeysAtOnce         = 10
 )
 
 // sessionSigner issues stateless sessions for the browser panel. The signing
@@ -97,6 +100,10 @@ func (h *APIHandler) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.matchesAPIKey(strings.TrimSpace(input.APIKey)) {
+		if !h.pauseAfterWrongKey(r.Context()) {
+			writeAPIError(w, http.StatusTooManyRequests, "too_many_attempts", "too many wrong passwords at the moment, try again in a few seconds")
+			return
+		}
 		writeAPIError(w, http.StatusUnauthorized, "unauthorized", "valid API key is required")
 		return
 	}
@@ -114,6 +121,22 @@ func (h *APIHandler) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, cookie)
 	writeJSON(w, http.StatusOK, sessionState{Authenticated: true, AuthRequired: true})
+}
+
+// pauseAfterWrongKey makes guessing slow without locking anybody out: a right
+// password always works at once. False means that too many wrong ones wait.
+func (h *APIHandler) pauseAfterWrongKey(ctx context.Context) bool {
+	select {
+	case h.wrongKeys <- struct{}{}:
+		defer func() { <-h.wrongKeys }()
+	default:
+		return false
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(h.wrongKeyPause):
+	}
+	return true
 }
 
 func (h *APIHandler) deleteSession(w http.ResponseWriter, r *http.Request) {

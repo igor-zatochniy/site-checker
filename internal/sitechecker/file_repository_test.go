@@ -217,7 +217,10 @@ func TestFileStorageConfig(t *testing.T) {
 		"messages without PostgreSQL": {map[string]string{"DATA_DIR": "data", "TELEGRAM_BOT_TOKEN": testTelegramToken, "TELEGRAM_CHAT_ID": "1"}, true},
 		"no folder":                   {map[string]string{}, false},
 		"split roles":                 {map[string]string{"DATA_DIR": "data", "APP_ROLE": "api"}, false},
-		"production":                  {map[string]string{"DATA_DIR": "data", "APP_ENV": "production"}, false},
+		"production":                  {map[string]string{"DATA_DIR": "data", "APP_ENV": "production"}, true},
+		"a queue somewhere else":      {map[string]string{"DATA_DIR": "data", "RABBITMQ_URL": "amqp://queue.example"}, false},
+		"HTTPS":                       {map[string]string{"DATA_DIR": "data", "APP_ENV": "production", "HTTPS_DOMAIN": "checks.example.com"}, true},
+		"an address, not a domain":    {map[string]string{"DATA_DIR": "data", "HTTPS_DOMAIN": "https://checks.example.com"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cleanConfigEnv(t)

@@ -94,7 +94,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	checkClient := NewCheckHTTPClient(cfg, policy)
 	checker := NewChecker(checkClient, cfg, metrics)
 	service := NewMonitorService(repo, checker, metrics, NewAlertPolicy(cfg), logger)
-	if cfg.Desktop {
+	if cfg.OneProcess() {
 		service.WatchConnection(NewInternetConnection())
 	}
 	service.updateTotalLinks(ctx)
@@ -119,15 +119,17 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	var absences *AbsenceLog
 	var keepAwake *KeepAwake
 	var start autostart
-	if repo, ok := repo.(*FileMonitorRepository); ok && cfg.Desktop {
+	if repo, ok := repo.(*FileMonitorRepository); ok {
 		absences = OpenAbsenceLog(filepath.Join(cfg.DataDir, absenceFileName), repo.Watching(), repo.AbsencesFromChecks, time.Now(), logger)
 		service.WatchAbsences(absences)
-		if power := newComputerPower(); power != nil {
+		if power := newComputerPower(); power != nil && cfg.Desktop {
 			keepAwake = NewKeepAwake(filepath.Join(cfg.DataDir, settingsFileName), power, repo.Watching, logger)
 			api.SetKeepAwake(keepAwake)
 		}
-		if start = newAutostart(); start != nil {
-			api.SetAutostart(start)
+		if cfg.Desktop {
+			if start = newAutostart(); start != nil {
+				api.SetAutostart(start)
+			}
 		}
 	}
 	var retentionRepo RetentionRepository
@@ -170,7 +172,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 		cancel()
 	}
 	if cfg.HealthAddr != "" {
-		_, httpDone, err := RunHTTPServer(ctx, cfg, metrics, api, roleEnabled(cfg.AppRole, "api"), BuildReadinessDependencies(cfg, repo, queue), logger)
+		server, httpDone, err := RunHTTPServer(ctx, cfg, metrics, api, roleEnabled(cfg.AppRole, "api"), BuildReadinessDependencies(cfg, repo, queue), logger)
 		if err != nil {
 			return fmt.Errorf("start HTTP server: %w", err)
 		}
@@ -182,6 +184,18 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 				reportFatal(err)
 			}
 		}()
+		if cfg.HTTPSDomain != "" {
+			httpsDone, err := runHTTPS(ctx, cfg, server.Handler, logger)
+			if err != nil {
+				return fmt.Errorf("start HTTPS: %w", err)
+			}
+			wg.Go(func() {
+				if err := <-httpsDone; err != nil {
+					logger.Error("HTTPS stopped unexpectedly", "error", err)
+					reportFatal(err)
+				}
+			})
+		}
 		if ready != nil {
 			ready(startedParts{service: service, autostart: start, keepAwake: keepAwake})
 		}
