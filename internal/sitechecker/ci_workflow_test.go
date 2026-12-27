@@ -112,6 +112,15 @@ func TestReleaseHasNotesForPeople(t *testing.T) {
 	if !strings.HasPrefix(notes, "# Site Checker "+tag[1]+" ") || !strings.Contains(notes, "site-checker-"+tag[1]+"-windows.exe") {
 		t.Fatalf("release notes need a title with %s and the name of the Windows file", tag[1])
 	}
+	// Windows shows this version in the properties of the file.
+	resources := readTestFile(t, filepath.Join(root, "cmd", "site-checker-desktop", "rsrc_windows_amd64.syso"))
+	var version strings.Builder
+	for _, letter := range "FileVersion\x00\x00" + strings.TrimPrefix(tag[1], "v") + "\x00" {
+		version.WriteString(string(letter) + "\x00")
+	}
+	if !strings.Contains(resources, version.String()) {
+		t.Fatalf("the Windows app has another version than %s: change cmd/site-checker-desktop/windows/site-checker.rc and run go generate", tag[1])
+	}
 }
 
 func readTestFile(t *testing.T, path string) string {
