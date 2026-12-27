@@ -538,8 +538,24 @@ body:has(.bulk) #toasts { bottom: 96px; }
 
 .report { display: grid; grid-template-columns: minmax(260px, 300px) minmax(0, 1fr); gap: 32px clamp(24px, 4vw, 64px); align-items: start; }
 .report-controls { display: grid; gap: 20px; position: sticky; top: 20px; }
+/* A long column that sticks would hide its lower half. */
+.report-controls.is-long { position: static; }
 .report-controls h1 { font-size: 30px; }
 .report-actions { display: grid; gap: 10px; }
+.logo-box { padding: 14px; border-radius: 8px; background: #fff; }
+.logo-box img { display: block; max-width: 100%; max-height: 80px; }
+.sheet-logo { max-width: 220px; max-height: 52px; margin-right: 14px; align-self: center; }
+.sheet-head:has(.sheet-logo) { align-items: center; }
+.sheet-head:has(.sheet-logo) .sheet-agency { margin-right: auto; }
+.month-part + .month-part { margin-top: 40px; }
+.month-part .hint { margin: 6px 0 10px; }
+.month-part > summary { font: 600 20px/1.2 Geologica, 'Segoe UI', system-ui, sans-serif; }
+details.month-part + details.month-part { margin-top: 8px; }
+.monthly .m-site { width: 34%; overflow-wrap: anywhere; }
+.monthly .m-act { text-align: right; white-space: nowrap; }
+.monthly .m-act a { display: inline-flex; align-items: center; margin-right: 4px; text-decoration: none; }
+.monthly .m-act .icon { vertical-align: -4px; }
+select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--field); border-radius: 8px; background: var(--raised); color: inherit; font: inherit; }
 .picker { border: 1.5px solid var(--field); border-radius: 8px; background: var(--raised); }
 .picker summary { min-height: 47px; padding: 0 14px; justify-content: space-between; color: var(--ink); font-weight: 400; font-size: 17px; }
 .picker-list { max-height: 260px; padding: 0 14px 8px; overflow: auto; overflow-wrap: anywhere; }
@@ -631,6 +647,13 @@ body:has(.bulk) #toasts { bottom: 96px; }
   .i-start, .i-reason { color: var(--text); }
   .i-span { text-align: right; }
   .i-alerts { display: none; }
+
+  .monthly, .monthly tbody { display: block; }
+  .monthly thead { display: none; }
+  .monthly tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+  .monthly tbody tr > * { width: auto; padding: 0; border: 0; }
+  .monthly .m-site { width: auto; }
+  .monthly .m-language { text-align: right; }
 
   .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .login-story { padding-top: 16px; }

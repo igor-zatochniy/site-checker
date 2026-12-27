@@ -3,7 +3,7 @@ import { api } from './api.js';
 import * as format from './format.js';
 import { refresh } from './store.js';
 import { closeButton, copy, openDialog, say } from './parts.js';
-import { languageChoice, likelyLanguage } from './languages.js';
+import { LANGUAGE_NAMES, languageChoice, likelyLanguage } from './languages.js';
 
 // A note for the client, ready to paste into a chat or an email. A person sees
 // it before copying, in the language of the client, and may change the words.
@@ -51,5 +51,3 @@ export async function openNote(monitor) {
 
   await write();
 }
-
-const LANGUAGE_NAMES = { en: 'English', uk: 'Ukrainian', ru: 'Russian', de: 'German' };

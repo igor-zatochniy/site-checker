@@ -51,9 +51,20 @@ The command shows the address of the panel and its password. The domain must alr
 
 A server that is down cannot write to you. Press **Watch this server** at the bottom of the panel and paste the ping address of a free check at [Healthchecks.io](https://healthchecks.io), with a period of 1 minute and a grace time of 5 minutes. Site Checker calls it every minute, but only while every site gets its checks in time. If the server, its network, or the checks stop, Healthchecks.io writes to you.
 
+### Monthly reports
+
+Open **Report**, then **Set them up**. Switch on **Send them to Telegram on the 1st**, add your logo and your name, and choose a language for each client: English, Ukrainian, Russian, or German. **Open** shows the report of the present month at any time, and **Send** sends one right away.
+
+- A report has one page: uptime, checks, outages, the total downtime, the average and the longest answer, how much of the time the checks were running, every day of the month, and a list of the outages with their reasons.
+- The reports of the last 12 months stay in the panel, also for sites that you removed. A new logo or another language works for the old ones too.
+- Without the switch nothing goes out, and the reports only wait in the panel. If Telegram does not answer on the first, Site Checker tries again every 15 minutes until the 10th.
+- Days and hours follow the time zone of the computer. On a server in another zone, add `TZ=Europe/Kyiv` to the settings.
+- The Windows app makes the same reports when it runs. If a server sends them already, leave the switch off there.
+- With PostgreSQL there are no monthly reports, only those that you make by hand.
+
 ### Copies of your data
 
-**Your data** at the bottom of the panel saves everything in one file: the sites, 31 days of history, incidents, and the Telegram bot. The same window loads such a file on another computer or server, and the checks go on there. The file is encrypted with a password of your choice.
+**Your data** at the bottom of the panel saves everything in one file: the sites, 31 days of history, incidents, the monthly reports, and the Telegram bot. The same window loads such a file on another computer or server, and the checks go on there. The file is encrypted with a password of your choice.
 
 - A server also makes a copy every day in `/var/lib/site-checker/backups`. It keeps the last 14 and the first one of each of the last 3 months. After writing a copy, it opens it again to be sure that it works. If a copy fails, you get a message in Telegram.
 - The daily copies open with the password of the panel. To use another one, set `DAILY_COPIES_PASSWORD`; to turn them off, set `DAILY_COPIES=false`.
@@ -72,6 +83,7 @@ Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel 
 - **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
 - **Report.** A client report for a week or a month in the language of the client, with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
+- **Monthly reports.** On the first of each month at 9:00, a PDF about every site comes to Telegram, and you forward it to the client. See [Monthly reports](#monthly-reports).
 
 Press **Ctrl K** to find any site or action by a few letters. The panel follows the light or dark setting of your computer.
 
@@ -228,7 +240,7 @@ flowchart LR
 - `main.go` is the thin binary entrypoint and build metadata target.
 - `cmd/site-checker-desktop/` is the entrypoint of the Windows app.
 - `internal/sitechecker/` contains the application runtime, domain model, storage, queue, HTTP API, observability, and tests.
-- `internal/sitechecker/panel/` contains the browser panel: plain JavaScript modules and CSS without a build step or dependencies. The fonts are Geologica and Onest under the SIL Open Font License.
+- `internal/sitechecker/panel/` contains the browser panel: plain JavaScript modules and CSS without a build step or dependencies. The fonts are Geologica and Onest under the SIL Open Font License; `report_fonts/` has the same ones for the PDF reports.
 - `api/openapi.yaml` is the public API contract; the runtime embeds a synchronized copy under `internal/sitechecker/api/`.
 - `migrations/` is the public SQL migration directory; the runtime embeds a synchronized copy under `internal/sitechecker/migrations/`.
 
@@ -281,6 +293,13 @@ GET    /api/v1/monitors/{id}/incidents
 GET    /api/v1/monitors/{id}/note
 GET    /api/v1/overview
 GET    /api/v1/report
+GET    /api/v1/reports
+PUT    /api/v1/reports/settings
+GET    /api/v1/reports/logo
+PUT    /api/v1/reports/logo
+DELETE /api/v1/reports/logo
+GET    /api/v1/reports/{month}/{id}
+POST   /api/v1/reports/{month}/{id}/send
 POST   /api/v1/data/export
 POST   /api/v1/data/import
 ```

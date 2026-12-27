@@ -4,6 +4,7 @@ import { check, LABELS, openAdd, rows, setEnabled, take } from './sites.js';
 import { connected, openAlerts } from './alerts.js';
 import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { openNote } from './note.js';
+import { hasReports } from './monthly.js';
 import { takenBy } from './store.js';
 
 // Ctrl K: every page and every action, found by typing a few letters.
@@ -42,6 +43,7 @@ function general(all, go) {
     { text: 'Add sites', run: openAdd },
     { text: 'Open the incidents', run: () => go('/incidents') },
     { text: 'Open the client report', run: () => go('/report') },
+    hasReports() ? { text: 'Open the monthly reports', run: () => go('/reports') } : null,
     { text: connected() ? 'Check the messages in Telegram' : 'Connect messages in Telegram', run: openAlerts },
     hasCopies() ? { text: 'Save or load a copy of the data', run: openData } : null,
     canBeWatched() ? { text: 'Watch this server from outside', run: openWatch } : null,

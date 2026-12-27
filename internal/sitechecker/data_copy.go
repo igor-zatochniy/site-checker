@@ -37,7 +37,8 @@ const (
 var (
 	errNewerCopy     = errors.New("a newer version of Site Checker made this copy, install that version first")
 	errCopyBusy      = errors.New("another copy is being made or loaded, try again in a minute")
-	importedNames    = []string{stateBackupFileName, stateFileName, settingsFileName, absenceFileName, checksFolder}
+	importedNames    = []string{stateBackupFileName, stateFileName, settingsFileName, absenceFileName, reportsFolder, checksFolder}
+	copiedReportName = regexp.MustCompile(`^` + reportsFolder + `/\d{4}-\d{2}\.json$`)
 	copiedChecksName = regexp.MustCompile(`^` + checksFolder + `/\d{4}-\d{2}-\d{2}\` + journalExtension + `$`)
 )
 
@@ -57,6 +58,7 @@ type DataKeeper struct {
 	absences     *AbsenceLog
 	alerts       *AlertSettings
 	heartbeat    *Heartbeat
+	reports      *Reports
 	desktop      bool
 	version      string
 	logger       *slog.Logger
@@ -99,7 +101,15 @@ func (k *DataKeeper) Write(to io.Writer, password, serverSettings string, now ti
 			return err
 		}
 	}
-	for _, name := range []string{settingsFileName, absenceFileName} {
+	names := []string{settingsFileName, absenceFileName}
+	reports, err := filepath.Glob(filepath.Join(k.repo.dir, reportsFolder, "????-??.json"))
+	if err != nil {
+		return err
+	}
+	for _, report := range reports {
+		names = append(names, path.Join(reportsFolder, filepath.Base(report)))
+	}
+	for _, name := range names {
 		content, err := os.ReadFile(filepath.Join(k.repo.dir, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -186,10 +196,13 @@ func copiedName(name string) bool {
 	case copyAboutName, stateFileName, settingsFileName, absenceFileName, serverCopyName:
 		return true
 	}
-	return copiedChecksName.MatchString(name)
+	return copiedChecksName.MatchString(name) || copiedReportName.MatchString(name)
 }
 
 func writeCopied(name string, content io.Reader) error {
+	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		return err
+	}
 	file, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -250,6 +263,9 @@ func (k *DataKeeper) Import(from io.Reader, password string) (CopyAbout, error) 
 	if k.heartbeat != nil {
 		k.heartbeat.reload()
 	}
+	if k.reports != nil {
+		k.reports.reload()
+	}
 	k.logger.Info("A copy of the data is in place", "sites", about.Sites, "made_at", about.CreatedAt, "made_by", about.Program)
 	return about, nil
 }
@@ -300,6 +316,10 @@ func (k *DataKeeper) exchange(staging string, store *MonitorStore) (map[string]M
 	if err := k.mergeSettings(staging); err != nil {
 		return nil, err
 	}
+	if k.reports != nil {
+		k.reports.mu.Lock()
+		defer k.reports.mu.Unlock()
+	}
 	k.absences.mu.Lock()
 	defer k.absences.mu.Unlock()
 	k.repo.disk.Lock()
@@ -348,6 +368,11 @@ func (k *DataKeeper) mergeSettings(staging string) error {
 	// A second computer must not send the signals of the first one.
 	if settings.Heartbeat == nil && !k.desktop {
 		settings.Heartbeat = copied.Heartbeat
+	}
+	if settings.Reports == nil && copied.Reports != nil {
+		settings.Reports = copied.Reports
+		// The server goes on sending the reports, so this computer must not.
+		settings.Reports.Send = settings.Reports.Send && !k.desktop
 	}
 	content, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

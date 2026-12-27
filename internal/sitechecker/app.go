@@ -129,6 +129,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	var heartbeat *Heartbeat
 	var dailyCopies *DailyCopies
 	var absences *AbsenceLog
+	var reports *Reports
 	var keepAwake *KeepAwake
 	var start autostart
 	if repo, ok := repo.(*FileMonitorRepository); ok {
@@ -147,8 +148,10 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 			heartbeat = NewHeartbeat(filepath.Join(cfg.DataDir, settingsFileName), policy, alertClient, cfg.UserAgent, repo.ChecksInTime, logger)
 			api.SetHeartbeat(heartbeat)
 		}
+		reports = NewReports(cfg.DataDir, repo, func() AlertPolicy { return *service.alertPolicy.Load() }, api.telegramSender, logger)
+		api.SetReports(reports)
 		keeper := &DataKeeper{
-			repo: repo, service: service, absences: absences, alerts: alertSettings, heartbeat: heartbeat,
+			repo: repo, service: service, absences: absences, alerts: alertSettings, heartbeat: heartbeat, reports: reports,
 			desktop: cfg.Desktop, version: version, logger: logger,
 		}
 		if cfg.DailyCopies {
@@ -283,6 +286,9 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	}
 	if heartbeat != nil {
 		wg.Go(func() { heartbeat.Run(ctx) })
+	}
+	if reports != nil {
+		wg.Go(func() { reports.Run(ctx) })
 	}
 	if dailyCopies != nil {
 		wg.Go(func() { dailyCopies.Run(ctx) })

@@ -21,8 +21,9 @@ const (
 
 	stateSaveInterval = 10 * time.Second
 
-	// One check a minute for 31 days, so that a monthly report is complete.
-	fileHistoryLimit = 31 * 24 * 60
+	// One check a minute for as long as the journal goes back, so that a monthly
+	// report is complete even some hours after the end of the month.
+	fileHistoryLimit = journalDays * 24 * 60
 )
 
 // storedState is everything except checks. It is small, so each save writes it

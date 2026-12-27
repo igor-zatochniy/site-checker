@@ -14,7 +14,7 @@ import (
 
 func TestPanelPagesAreServedWithoutSession(t *testing.T) {
 	server, _ := newPanelTestServer(t, testPanelAPIKey)
-	for _, route := range []string{"/", "/sites/mon_1", "/incidents", "/report"} {
+	for _, route := range []string{"/", "/sites/mon_1", "/incidents", "/report", "/reports"} {
 		resp := panelRequest(t, server, http.MethodGet, route, "", nil)
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {

@@ -347,6 +347,15 @@ func TestImportRefusesWhatIsNotACopy(t *testing.T) {
 func TestImportSurvivesPowerCut(t *testing.T) {
 	home := openTestInstallation(t, t.TempDir(), false)
 	shop := home.add(t, "http://1.1.1.1/new", true, false)
+	archive := func(dir string) {
+		if err := os.MkdirAll(filepath.Join(dir, reportsFolder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, reportsFolder, "2026-11.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	archive(home.dir)
 	file := home.copy(t)
 
 	prepare := func() (string, []string) {
@@ -354,6 +363,7 @@ func TestImportSurvivesPowerCut(t *testing.T) {
 		server := openTestInstallation(t, dir, false)
 		server.add(t, "http://1.1.1.1/old", true, true, true)
 		server.repo.Close()
+		archive(dir)
 		openTestFileRepository(t, dir).Close() // makes the spare list
 		staging := filepath.Join(dir, importNewFolder)
 		if _, err := unpackCopy(bytes.NewReader(file), testCopyPassword, staging); err != nil {

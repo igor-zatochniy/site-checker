@@ -33,7 +33,7 @@ const REMEDIES = [
   [/reach telegram/i, 'The server cannot reach Telegram.', 'This computer cannot reach Telegram.'],
 ];
 
-function remedy(error) {
+export function remedy(error) {
   if (!error && editable()) return 'They are waiting to be sent.';
   if (!error) return `The service that sends them is not running. Start it on the server: “${START}”.`;
   const known = REMEDIES.find(([pattern]) => pattern.test(error));

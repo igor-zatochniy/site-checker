@@ -4,6 +4,7 @@ import * as format from './format.js';
 import { changed, memory, state, threshold } from './store.js';
 import { copyAndSay, logo, offer, shell } from './parts.js';
 import { absencesSince, coverage } from './day.js';
+import { hasReports, monthlyHint } from './monthly.js';
 import { languageChoice, languageOf, likelyLanguage, reasonIn } from './languages.js';
 
 const PROJECT_URL = 'https://github.com/igor-zatochniy/site-checker';
@@ -20,8 +21,11 @@ const PERIODS = [
   { id: 'calendar', label: 'Last calendar month', buckets: 60, range: (now) => [new Date(now.getFullYear(), now.getMonth() - 1, 1), new Date(now.getFullYear(), now.getMonth(), 1)] },
 ];
 
+// The name from the monthly reports, until a person types another one here.
+const agency = () => report.agency ?? state.settings?.reports?.name ?? '';
+
 const report = {
-  period: 'week', chosen: null, client: '', agency: memory.get('agency') || '', signature: memory.get('signature') !== 'off',
+  period: 'week', chosen: null, client: '', agency: memory.get('agency'), signature: memory.get('signature') !== 'off',
   // The language that a person chose for this report.
   language: null, data: null, failed: false, version: 0, search: null,
 };
@@ -86,7 +90,7 @@ const answerTime = (site) => site?.stats.average_latency_ms || 0;
 const covered = (t, found) => (found.covered < WHOLE ? ` ${t.covered(t.share(found.covered))}` : '');
 
 function headline(t, { checked, fell, covered: part }) {
-  if (!fell.length) return part < WHOLE ? t.upWhenChecked(checked.length) : t.stayedUp(checked.length);
+  if (!fell.length) return part < WHOLE ? t.upWhenChecked : t.stayedUp(checked.length);
   return checked.length === 1 ? t.siteDown(t.duration(fell[0].down)) : t.sitesDown(fell.length, checked.length);
 }
 
@@ -177,7 +181,8 @@ function axis(t, { from, to }) {
 function sheet(t, data, found, period) {
   return h('article', { class: 'sheet', 'aria-label': 'Report preview', lang: t.code, key: `${report.version}${t.code}` },
     h('header', { class: 'sheet-head' },
-      h('strong', { class: 'sheet-agency' }, report.agency || t.title),
+      state.settings?.reports?.logo ? h('img', { class: 'sheet-logo', src: state.settings.reports.logo, alt: '' }) : null,
+      h('strong', { class: 'sheet-agency' }, agency() || (state.settings?.reports?.logo ? '' : t.title)),
       h('span', {}, report.client ? `${report.client}, ${period}` : period)),
     h('h1', {}, editable('Headline', headline(t, found))),
     h('div', { class: 'sheet-lead' }, editable('Summary', lead(t, found))),
@@ -217,7 +222,7 @@ function markSent() {
 
 function controls(t, found, period) {
   const text = (id, label, name, placeholder) => h('div', { class: 'field' }, h('label', { for: id }, label),
-    h('input', { id, value: report[name], placeholder, onInput: (event) => { report[name] = event.target.value; if (name === 'agency') memory.set('agency', report.agency); changed(); } }));
+    h('input', { id, value: name === 'agency' ? agency() : report[name], placeholder, onInput: (event) => { report[name] = event.target.value; if (name === 'agency') memory.set('agency', report.agency); changed(); } }));
   return h('aside', { class: 'panel report-controls', 'aria-label': 'Report settings' },
     h('h1', { tabindex: '-1' }, 'Client report'),
     h('fieldset', { class: 'field' }, h('legend', {}, 'Period'),
@@ -252,7 +257,7 @@ export function reportView(search) {
       : h('div', { class: 'nothing' }, h('p', {}, data.items.length ? 'No checks in this period yet. Choose another period, or come back when the sites have some history.' : 'Add your first site, and its report appears here.'), h('a', { class: 'button', href: '/' }, 'Go to the sites'));
   return shell('Report', [
     h('div', { class: 'report' }, controls(t, found, period), h('div', { class: 'report-preview' }, preview)),
-    found?.checked.length ? offer({
+    hasReports() ? monthlyHint() : found?.checked.length ? offer({
       name: 'reports',
       title: 'Reports that send themselves',
       text: 'Each client can get this report every month by email, with your logo and in your colours.',

@@ -11,6 +11,7 @@ import { openAdd, sitesView } from './sites.js';
 import { load as loadSite, siteView } from './site.js';
 import { load as loadIncidents, incidentsView } from './incidents.js';
 import { reportView } from './report.js';
+import { load as loadReports, monthlyView } from './monthly.js';
 
 const VISIBLE_REFRESH = 15_000;
 const HIDDEN_REFRESH = 60_000;
@@ -24,8 +25,14 @@ function route() {
 function navigate(address) {
   history.pushState(null, '', address);
   hush();
+  open();
   render();
   arrive();
+}
+
+// The archive of the reports is read when its page opens.
+function open() {
+  if (route().name === 'reports') loadReports();
 }
 
 // A new page starts at the top, with the focus on its heading, so that a
@@ -42,13 +49,14 @@ function view() {
   if (name === 'site') return siteView(id, navigate);
   if (name === 'incidents') return incidentsView();
   if (name === 'report') return reportView(location.search);
+  if (name === 'reports') return monthlyView();
   return sitesView();
 }
 
 function render() {
   patch(document.getElementById('app'), view());
   const troubled = state.phase === 'ready' ? (state.overview?.items || []).filter((item) => statusOf(item) === 'down') : [];
-  const titles = { sites: 'Sites', site: 'Site', incidents: 'Incidents', report: 'Report' };
+  const titles = { sites: 'Sites', site: 'Site', incidents: 'Incidents', report: 'Report', reports: 'Monthly reports' };
   const here = route();
   const site = here.name === 'site' && state.overview?.items.find((item) => item.monitor.id === here.id);
   const section = state.phase === 'login' ? 'Sign in' : site ? format.siteName(site.monitor.url) : titles[here.name];
@@ -73,6 +81,7 @@ async function enter() {
   } catch {
     // The next refresh retries; the panel shows what it has.
   }
+  open();
   await refresh();
   arrive();
 }
@@ -128,7 +137,7 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-window.addEventListener('popstate', () => { render(); arrive(); });
+window.addEventListener('popstate', () => { open(); render(); arrive(); });
 
 // On a person's own computer the settings also change in the menu by the clock,
 // and an update can replace the program while its page is open.
@@ -150,6 +159,7 @@ async function tick() {
     const { name } = route();
     if (!document.hidden && name === 'site') await loadSite();
     if (!document.hidden && name === 'incidents') await loadIncidents();
+    if (!document.hidden && name === 'reports') await loadReports();
   }
 }
 

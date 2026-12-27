@@ -66,7 +66,7 @@ export const LANGUAGES = [
       slowest: 'The slowest on average', fastest: 'The fastest on average',
       next: 'What I would do next', signature: 'Checked with Site Checker',
       stayedUp: (total) => (total === 1 ? 'Your site stayed up' : `All ${some(total)} of your sites stayed up`),
-      upWhenChecked: (total) => (total === 1 ? 'Your site was up at every check' : 'Your sites were up at every check'),
+      upWhenChecked: 'There were no outages during the checks',
       siteDown: (span) => `Your site was down for ${span}`,
       sitesDown: (fell, total) => (fell === total ? 'Every one of your sites went down' : `${format.word(fell)} of your ${some(total)} sites went down`),
       noFailures: (checks) => `${t.count(checks, 'check', 'checks')} and not one failure.`,
@@ -105,7 +105,7 @@ export const LANGUAGES = [
     slowest: 'Найповільніший у середньому', fastest: 'Найшвидший у середньому',
     next: 'Що варто зробити далі', signature: 'Перевірено в Site Checker',
     stayedUp: (total) => (total === 1 ? 'Ваш сайт працював без збоїв' : 'Усі ваші сайти працювали без збоїв'),
-    upWhenChecked: (total) => (total === 1 ? 'Ваш сайт працював під час кожної перевірки' : 'Ваші сайти працювали під час кожної перевірки'),
+    upWhenChecked: 'Під час перевірок збоїв не було',
     siteDown: (span) => `Ваш сайт не працював ${span}`,
     sitesDown: (fell, total) => (fell === total ? 'Збої були на кожному вашому сайті' : `Збої були на ${fell} із ${total} ваших сайтів`),
     noFailures: (checks) => `${t.count(checks, 'перевірка', 'перевірки', 'перевірок')} і жодної невдалої.`,
@@ -143,7 +143,7 @@ export const LANGUAGES = [
     slowest: 'Самый медленный в среднем', fastest: 'Самый быстрый в среднем',
     next: 'Что стоит сделать дальше', signature: 'Проверено в Site Checker',
     stayedUp: (total) => (total === 1 ? 'Ваш сайт работал без сбоев' : 'Все ваши сайты работали без сбоев'),
-    upWhenChecked: (total) => (total === 1 ? 'Ваш сайт работал при каждой проверке' : 'Ваши сайты работали при каждой проверке'),
+    upWhenChecked: 'Во время проверок сбоев не было',
     siteDown: (span) => `Ваш сайт не работал ${span}`,
     sitesDown: (fell, total) => (fell === total ? 'Сбои были на каждом вашем сайте' : `Сбои были на ${fell} из ${total} ваших сайтов`),
     noFailures: (checks) => `${t.count(checks, 'проверка', 'проверки', 'проверок')} и ни одной неудачной.`,
@@ -181,7 +181,7 @@ export const LANGUAGES = [
     slowest: 'Im Schnitt am langsamsten', fastest: 'Im Schnitt am schnellsten',
     next: 'Was ich als Nächstes tun würde', signature: 'Geprüft mit Site Checker',
     stayedUp: (total) => (total === 1 ? 'Ihre Website war durchgehend erreichbar' : 'Alle Ihre Websites waren durchgehend erreichbar'),
-    upWhenChecked: (total) => (total === 1 ? 'Ihre Website war bei jeder Prüfung erreichbar' : 'Ihre Websites waren bei jeder Prüfung erreichbar'),
+    upWhenChecked: 'Bei den Prüfungen gab es keine Ausfälle',
     siteDown: (span) => `Ihre Website war ${span} nicht erreichbar`,
     sitesDown: (fell, total) => (fell === total ? 'Jede Ihrer Websites ist ausgefallen' : fell === 1 ? `Eine Ihrer ${total} Websites ist ausgefallen` : `${fell} Ihrer ${total} Websites sind ausgefallen`),
     noFailures: (checks) => `${t.count(checks, 'Prüfung', 'Prüfungen')} und kein einziger Fehler.`,
@@ -211,6 +211,9 @@ export const LANGUAGES = [
     },
   })),
 ];
+
+// How the panel itself calls them.
+export const LANGUAGE_NAMES = { en: 'English', uk: 'Ukrainian', ru: 'Russian', de: 'German' };
 
 export const languageOf = (code) => LANGUAGES.find((language) => language.code === code);
 

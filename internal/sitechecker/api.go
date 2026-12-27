@@ -36,6 +36,7 @@ type APIHandler struct {
 	keeper         *DataKeeper
 	dailyCopies    *DailyCopies
 	heartbeat      *Heartbeat
+	reports        *Reports
 	otherPlaces    *OtherPlaces
 	wrongKeys      chan struct{}
 	wrongKeyPause  time.Duration
@@ -116,6 +117,7 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/v1/settings/heartbeat", h.requireAPIKey(h.disconnectHeartbeat))
 	mux.HandleFunc("POST /api/v1/data/export", h.requireAPIKey(h.exportData))
 	mux.HandleFunc("POST /api/v1/data/import", h.requireAPIKey(h.importData))
+	h.registerReports(mux)
 	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
 	mux.HandleFunc("PUT /api/v1/alerts/telegram", h.requireAPIKey(h.connectTelegram))
 	mux.HandleFunc("DELETE /api/v1/alerts/telegram", h.requireAPIKey(h.disconnectTelegram))

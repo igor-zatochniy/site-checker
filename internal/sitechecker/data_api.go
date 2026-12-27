@@ -180,9 +180,15 @@ func (h *APIHandler) disconnectHeartbeat(w http.ResponseWriter, r *http.Request)
 
 // tellInTelegram writes one plain message, if Telegram is connected.
 func (h *APIHandler) tellInTelegram(ctx context.Context, text string) error {
-	sender, connected := h.alerts.Get()[alertChannelTelegram].(*TelegramSender)
-	if !connected {
+	sender := h.telegramSender()
+	if sender == nil {
 		return nil
 	}
 	return sender.sendWords(ctx, telegramCard{text: html.EscapeString(text)})
+}
+
+// telegramSender is nil if Telegram is not connected.
+func (h *APIHandler) telegramSender() *TelegramSender {
+	sender, _ := h.alerts.Get()[alertChannelTelegram].(*TelegramSender)
+	return sender
 }

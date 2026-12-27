@@ -119,7 +119,7 @@ jobs:
           cache: true
 
       - name: Test the parts that the app uses
-        run: go test ./internal/sitechecker -count=1 -run '^(TestDesktop|TestFile|TestCheckJournal|TestInMemoryAlertStory|TestConnectTelegram|TestInternetConnection|TestOffline|TestOnlyThisComputer|TestGlance|TestAutostart|TestKeepAwake)'
+        run: go test ./internal/sitechecker -count=1 -run '^(TestDesktop|TestFile|TestCheckJournal|TestInMemoryAlertStory|TestConnectTelegram|TestInternetConnection|TestOffline|TestOnlyThisComputer|TestGlance|TestAutostart|TestKeepAwake|TestReport)'
 
       - name: Build the app
         env:

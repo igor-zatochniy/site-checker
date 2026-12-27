@@ -46,8 +46,19 @@ type PanelSettings struct {
 	Copies *PanelCopies `json:"copies,omitempty"`
 	// Heartbeat is set if another service can watch this server.
 	Heartbeat *HeartbeatStatus `json:"heartbeat,omitempty"`
+	// Reports is set if the program makes monthly reports by itself.
+	Reports *PanelReports `json:"reports,omitempty"`
 	// OtherPlaces tells that the program can ask other countries about a site.
 	OtherPlaces bool `json:"other_places,omitempty"`
+}
+
+// PanelReports is what a report that a person makes in the panel shares with
+// the monthly ones.
+type PanelReports struct {
+	Send bool   `json:"send"`
+	Name string `json:"name,omitempty"`
+	// Logo is the address of the logo. It changes together with the picture.
+	Logo string `json:"logo,omitempty"`
 }
 
 type PanelCopies struct {
@@ -108,6 +119,10 @@ func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 			settings.Copies.Daily = &status
 		}
 	}
+	if h.reports != nil {
+		reports := h.reports.Panel()
+		settings.Reports = &reports
+	}
 	settings.OtherPlaces = h.otherPlaces != nil
 	if h.heartbeat != nil {
 		status := h.heartbeat.Status()
@@ -127,7 +142,7 @@ type panelAsset struct {
 func RegisterPanel(mux *http.ServeMux) {
 	assets := loadPanelAssets()
 	page := servePanelAsset(assets["index.html"], "no-cache")
-	for _, route := range []string{"/{$}", "/sites/{id}", "/incidents", "/report"} {
+	for _, route := range []string{"/{$}", "/sites/{id}", "/incidents", "/report", "/reports"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	for name, asset := range assets {

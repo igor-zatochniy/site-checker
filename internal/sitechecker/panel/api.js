@@ -17,7 +17,8 @@ export function whenSignedOut(callback) {
 }
 
 async function send(method, path, body, timeout) {
-  const form = body instanceof FormData;
+  // The browser itself names the type of a file.
+  const form = body instanceof FormData || body instanceof Blob;
   try {
     return await fetch(`/api/v1${path}`, {
       method,
@@ -100,6 +101,11 @@ export const api = {
   },
   incidents: (status, limit, offset = 0) =>
     request('GET', `/incidents?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`),
+  reports: () => request('GET', '/reports'),
+  changeReports: (choice) => request('PUT', '/reports/settings', choice),
+  putReportLogo: (file) => request('PUT', '/reports/logo', file, 60_000),
+  removeReportLogo: () => request('DELETE', '/reports/logo'),
+  sendReport: (month, id) => request('POST', `/reports/${segment(month)}/${segment(id)}/send`, undefined, 60_000),
   report({ from, to, buckets, ids = [] }) {
     const query = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), buckets });
     for (const id of ids) query.append('monitor_id', id);

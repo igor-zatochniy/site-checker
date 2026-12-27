@@ -572,6 +572,267 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PanelSettings"
+  /api/v1/reports:
+    get:
+      tags: [Overview]
+      summary: List the monthly reports
+      description: >-
+        Site Checker makes a report about every monitor soon after the end of a
+        month and keeps the reports of 12 months. The present month comes first
+        and is not over yet. Works with `STORAGE_TYPE=file`.
+      operationId: listMonthlyReports
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings and reports, the newest first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReports"
+  /api/v1/reports/settings:
+    put:
+      tags: [Overview]
+      summary: Change the settings of the monthly reports
+      operationId: changeMonthlyReports
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [send, language, name, signed]
+              properties:
+                send:
+                  type: boolean
+                  description: Send the reports to Telegram on the first of each month at 9:00.
+                language:
+                  type: string
+                  enum: [en, uk, ru, de]
+                  description: For monitors without a client language.
+                name:
+                  type: string
+                  maxLength: 60
+                  description: Your name or agency at the top of each report.
+                signed:
+                  type: boolean
+                  description: Mention Site Checker at the bottom.
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The language is unknown, or the report cannot show the name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings and reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReports"
+  /api/v1/reports/logo:
+    get:
+      tags: [Overview]
+      summary: The logo on the reports
+      operationId: getReportLogo
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: The reports have no logo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: A small copy of the logo
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+    put:
+      tags: [Overview]
+      summary: Put a logo on the reports
+      description: Takes a PNG or JPEG of at most 5 MB and keeps a small copy of it.
+      operationId: putReportLogo
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: The picture is too large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The file is not a picture, or nobody would see it on a white page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings and reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReports"
+    delete:
+      tags: [Overview]
+      summary: Remove the logo from the reports
+      operationId: deleteReportLogo
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings and reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReports"
+  /api/v1/reports/{month}/{id}:
+    get:
+      tags: [Overview]
+      summary: Get a monthly report as a PDF
+      operationId: getMonthlyReport
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: 2026-12
+        - name: id
+          in: path
+          required: true
+          description: ID of the monitor. It also works for a deleted one.
+          schema:
+            type: string
+        - name: language
+          in: query
+          description: Another language than the one of the monitor.
+          schema:
+            type: string
+            enum: [en, uk, ru, de]
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: There is no report about this monitor for this month
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: The report on one page
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+  /api/v1/reports/{month}/{id}/send:
+    post:
+      tags: [Overview]
+      summary: Send a monthly report to Telegram now
+      operationId: sendMonthlyReport
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            example: 2026-12
+        - name: id
+          in: path
+          required: true
+          description: ID of the monitor. It also works for a deleted one.
+          schema:
+            type: string
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: There is no report about this monitor for this month
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: Telegram is not connected, or this installation makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Telegram did not take the report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings and reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReports"
   /api/v1/data/export:
     post:
       tags: [Overview]
@@ -1472,6 +1733,18 @@ components:
         other_places:
           type: boolean
           description: True if the program can ask other countries about a site.
+        reports:
+          type: object
+          description: Present where the program makes monthly reports.
+          required: [send]
+          properties:
+            send:
+              type: boolean
+            name:
+              type: string
+            logo:
+              type: string
+              description: Address of the logo, if there is one.
         copies:
           type: object
           description: Present where the data can be saved and loaded as a file.
@@ -1503,6 +1776,71 @@ components:
             error:
               type: string
               description: Why the last signal did not go out.
+    MonthlyReports:
+      type: object
+      required: [send, language, name, signed, telegram, next_at, months]
+      properties:
+        send:
+          type: boolean
+        language:
+          type: string
+          enum: [en, uk, ru, de]
+        name:
+          type: string
+        signed:
+          type: boolean
+        logo:
+          type: string
+          description: Address of the logo, if there is one.
+        telegram:
+          type: boolean
+          description: Whether Telegram is connected.
+        next_at:
+          type: string
+          format: date-time
+          description: When the next reports go to Telegram if `send` is true.
+        error:
+          type: string
+          description: Why the last reports were not made or sent. The program keeps trying.
+        months:
+          type: array
+          items:
+            type: object
+            required: [month, sites]
+            properties:
+              month:
+                type: string
+                example: 2026-12
+              current:
+                type: boolean
+                description: The month is not over yet.
+              sites:
+                type: array
+                items:
+                  type: object
+                  required: [id, url, language, known, checks, failed, uptime_percent, outages]
+                  properties:
+                    id:
+                      type: string
+                    url:
+                      type: string
+                    language:
+                      type: string
+                      enum: [en, uk, ru, de]
+                    known:
+                      type: boolean
+                      description: Whether the monitor still exists.
+                    checks:
+                      type: integer
+                    failed:
+                      type: integer
+                    uptime_percent:
+                      type: number
+                    outages:
+                      type: integer
+                    sent_at:
+                      type: string
+                      format: date-time
     CopyAbout:
       type: object
       required: [format, created_at, program, sites]

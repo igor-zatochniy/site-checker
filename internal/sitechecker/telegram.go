@@ -571,13 +571,19 @@ func siteName(rawURL string) string {
 	return strings.TrimSuffix(name, "/")
 }
 
+const (
+	reasonStatus   = "Status"
+	reasonNoAnswer = "No answer"
+	reasonUnknown  = "Request failed"
+)
+
 var failureReasons = []struct {
 	pattern *regexp.Regexp
 	text    string
 }{
 	{regexp.MustCompile(`^` + errExpectedTextMissing), "Text not found"},
 	{regexp.MustCompile(`^` + errRobotCheck), "Robot check"},
-	{regexp.MustCompile(`(?i)deadline exceeded|timeout|timed out`), "No answer"},
+	{regexp.MustCompile(`(?i)deadline exceeded|timeout|timed out`), reasonNoAnswer},
 	{regexp.MustCompile(`(?i)no such host|server misbehaving|lookup `), "Domain not found"},
 	{regexp.MustCompile(`(?i)x509|certificate|tls:`), "Certificate problem"},
 	{regexp.MustCompile(`(?i)connection refused`), "Connection refused"},
@@ -588,14 +594,14 @@ var failureReasons = []struct {
 // failureReason turns a technical error into the words that the panel uses.
 func failureReason(lastError string, statusCode int) string {
 	if statusCode != 0 && lastError != errExpectedTextMissing && lastError != errRobotCheck {
-		return fmt.Sprintf("Status %d", statusCode)
+		return fmt.Sprintf(reasonStatus+" %d", statusCode)
 	}
 	for _, reason := range failureReasons {
 		if reason.pattern.MatchString(lastError) {
 			return reason.text
 		}
 	}
-	return "Request failed"
+	return reasonUnknown
 }
 
 func spokenDuration(span time.Duration) string {
