@@ -7,6 +7,7 @@ import { connected, openAlerts, trouble } from './alerts.js';
 import { absencesSince, absentText, coverage, dayAxis, dayOf, outagesSince, share, sharedDay, siteDay } from './day.js';
 import { openNote } from './note.js';
 import { hasCopies, openData } from './data.js';
+import { troubles } from './trouble.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
@@ -47,6 +48,8 @@ function news(row, yesterday, usual) {
   if (row.status !== 'up') return null;
   const [outage] = outagesSince(yesterday, row.id);
   if (outage?.end) return { text: `Down from ${format.since(outage.start)} to ${format.since(outage.end)}`, outage };
+  const [trouble] = troubles(row.monitor);
+  if (trouble) return { text: trouble.short };
   const times = Math.floor(row.stats.average_latency_ms / usual);
   if (state.overview.items.length > 2 && row.stats.average_latency_ms >= SLOW && times >= 2) {
     return { text: `${times === 2 ? 'Twice as slow as' : `${format.word(times)} times slower than`} the others` };
@@ -239,7 +242,7 @@ export async function setEnabled(targets, enabled, { undo = true } = {}) {
 // Adding sites
 
 const INTERVALS = [[60, '1 min'], [300, '5 min'], [900, '15 min'], [3600, '1 h']];
-const freshForm = () => ({ text: '', problems: [], interval: 60, status: '200', wait: '5', ruleError: '', busy: false });
+const freshForm = () => ({ text: '', problems: [], interval: 60, status: '200', wait: '5', words: '', ruleError: '', busy: false });
 const first = freshForm();
 
 const inRange = (value, low, high) => /^\d+$/.test(value.trim()) && Number(value) >= low && Number(value) <= high;
@@ -260,7 +263,7 @@ async function add(form, update) {
   form.busy = true;
   update();
   const results = await inParallel(urls, (url) => api.create({
-    url, interval_seconds: form.interval, timeout_seconds: Number(form.wait), expected_status: Number(form.status),
+    url, interval_seconds: form.interval, timeout_seconds: Number(form.wait), expected_status: Number(form.status), expected_text: form.words.trim(),
   }));
   form.busy = false;
   const failed = urls.filter((_, index) => results[index].error);
@@ -324,12 +327,15 @@ export function openAdd() {
           h('input', { type: 'radio', name: 'interval', checked: form.interval === seconds, onChange: () => { form.interval = seconds; } }), h('span', {}, label))))),
       h('details', {},
         h('summary', {}, 'Change what counts as healthy'),
-        h('p', { class: 'hint' }, `Now: status ${form.status || '…'} within ${form.wait || '…'} seconds, after redirects.`),
+        h('p', { class: 'hint' }, `Now: status ${form.status || '…'} within ${form.wait || '…'} seconds, after redirects${form.words.trim() ? `, with “${form.words.trim()}” on the page` : ''}.`),
         h('div', { class: 'pair' },
           h('div', { class: 'field' }, h('label', { for: 'rule-status' }, 'Status code'),
             h('input', { id: 'rule-status', inputmode: 'numeric', value: form.status, 'aria-describedby': 'rule-error', onInput: (event) => { form.status = event.target.value; form.ruleError = ''; update(); } })),
           h('div', { class: 'field' }, h('label', { for: 'rule-wait' }, 'Wait, seconds'),
             h('input', { id: 'rule-wait', inputmode: 'numeric', value: form.wait, 'aria-describedby': 'rule-error', onInput: (event) => { form.wait = event.target.value; form.ruleError = ''; update(); } }))),
+        h('div', { class: 'field' }, h('label', { for: 'rule-words' }, 'Text on the page, if you like'),
+          h('input', { id: 'rule-words', maxlength: 200, value: form.words, 'aria-describedby': 'rule-words-hint', onInput: (event) => { form.words = event.target.value; update(); } }),
+          h('span', { id: 'rule-words-hint', class: 'hint' }, 'Without this text the site counts as down, even if it answers. Good for the name of a shop or the button to buy.')),
         h('span', { id: 'rule-error', class: 'error', role: 'alert' }, form.ruleError)),
       h('button', { type: 'submit', class: 'button big' }, form.busy ? 'Adding' : total > 1 ? `Add ${total} sites` : 'Add the site'));
   }, { drawer: true, label: 'add-title' });

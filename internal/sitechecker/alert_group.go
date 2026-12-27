@@ -23,17 +23,34 @@ const (
 	alertTopicOutage alertTopic = iota
 	alertTopicReminder
 	alertTopicRecovery
+	alertTopicCertificate
+	alertTopicDomain
+	alertTopicSlow
+	alertTopicFast
 )
 
+// warning tells that no site is down. Such a message can wait for others.
+func (t alertTopic) warning() bool {
+	return t >= alertTopicCertificate
+}
+
 func (p AlertPayload) topic() alertTopic {
-	switch {
-	case p.EventType == alertEventIncidentRecovery:
+	switch p.EventType {
+	case alertEventIncidentRecovery:
 		return alertTopicRecovery
-	case p.AlertNumber > 1:
-		return alertTopicReminder
-	default:
-		return alertTopicOutage
+	case alertEventCertificateExpiring:
+		return alertTopicCertificate
+	case alertEventDomainExpiring:
+		return alertTopicDomain
+	case alertEventResponseSlow:
+		return alertTopicSlow
+	case alertEventResponseRecovery:
+		return alertTopicFast
 	}
+	if p.AlertNumber > 1 {
+		return alertTopicReminder
+	}
+	return alertTopicOutage
 }
 
 // waitingAlert is a message for a chat that nobody has tried to send yet.
@@ -51,7 +68,7 @@ type openOutage struct {
 }
 
 // alertsToHold returns the messages that should wait for others. A message
-// about a single site never waits.
+// about an outage of a single site never waits.
 func alertsToHold(waiting []waitingAlert, open []openOutage, now time.Time) []string {
 	topics := make(map[alertTopic][]waitingAlert)
 	for _, alert := range waiting {
@@ -62,7 +79,7 @@ func alertsToHold(waiting []waitingAlert, open []openOutage, now time.Time) []st
 		first := slices.MinFunc(alerts, func(a, b waitingAlert) int { return a.CreatedAt.Compare(b.CreatedAt) })
 		deadline := first.CreatedAt.Add(alertGatherTime)
 		joins := func(outage openOutage) bool { return outage.joins(topic, alerts, deadline) }
-		if !now.Before(deadline) || !slices.ContainsFunc(open, joins) {
+		if !now.Before(deadline) || !(topic.warning() || slices.ContainsFunc(open, joins)) {
 			continue
 		}
 		for _, alert := range alerts {

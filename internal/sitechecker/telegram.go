@@ -227,7 +227,7 @@ func (s *TelegramSender) Send(ctx context.Context, events ...AlertOutboxEvent) e
 	}
 	if retry {
 		card.banner = ""
-	} else {
+	} else if card.banner != "" {
 		card.checks = s.latestChecks(ctx, monitorIDs)
 	}
 	return s.show(ctx, card)
@@ -367,6 +367,9 @@ const telegramStyleMain = "primary"
 func telegramAlertCard(events []AlertPayload, panelURL string, listens bool) telegramCard {
 	if events[0].EventType == alertEventTest {
 		return telegramWelcomeCard()
+	}
+	if events[0].topic().warning() {
+		return telegramWarningCard(events, panelURL)
 	}
 	var card telegramCard
 	if len(events) == 1 {
@@ -566,6 +569,7 @@ var failureReasons = []struct {
 	pattern *regexp.Regexp
 	text    string
 }{
+	{regexp.MustCompile(`^` + errExpectedTextMissing), "Text not found"},
 	{regexp.MustCompile(`(?i)deadline exceeded|timeout|timed out`), "No answer"},
 	{regexp.MustCompile(`(?i)no such host|server misbehaving|lookup `), "Domain not found"},
 	{regexp.MustCompile(`(?i)x509|certificate|tls:`), "Certificate problem"},
@@ -576,7 +580,7 @@ var failureReasons = []struct {
 
 // failureReason turns a technical error into the words that the panel uses.
 func failureReason(lastError string, statusCode int) string {
-	if statusCode != 0 {
+	if statusCode != 0 && lastError != errExpectedTextMissing {
 		return fmt.Sprintf("Status %d", statusCode)
 	}
 	for _, reason := range failureReasons {

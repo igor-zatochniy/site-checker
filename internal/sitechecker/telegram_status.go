@@ -28,6 +28,9 @@ const (
 	siteChecking
 	siteUp
 	sitePaused
+	// The site is up, but something about it needs attention. Only the list of
+	// sites makes this difference.
+	siteTroubled
 )
 
 // statusOfSite follows the rules of the panel, so that the bot and the panel
@@ -139,6 +142,9 @@ func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.
 		site := bySite[siteUp][0]
 		card.banner = telegramBannerAllUp
 		card.text = fmt.Sprintf("🟢 <b>%s is up</b>\nIt answered in %s ms. %s", name(bySite[siteUp]), groupDigits(int(site.Monitor.LastLatencyMS)), checksRecap(made, failed))
+		if trouble := siteTrouble(site.Monitor, now); trouble != "" {
+			card.text += "\n🟡 But " + trouble + "."
+		}
 	default:
 		card.banner, card.count = telegramBannerAllUp, watched
 		card.text = fmt.Sprintf("🟢 <b>All %d sites are up</b>\n%s", watched, checksRecap(made, failed))
@@ -155,12 +161,14 @@ func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.
 		delete(bySite, siteFailing)
 		rest--
 	}
+	bySite[siteTroubled] = slices.DeleteFunc(slices.Clone(bySite[siteUp]), func(site MonitorOverview) bool { return siteTrouble(site.Monitor, now) == "" })
+	bySite[siteUp] = slices.DeleteFunc(bySite[siteUp], func(site MonitorOverview) bool { return siteTrouble(site.Monitor, now) != "" })
 	card.text = appendSiteLines(card.text, bySite, rest, now)
 	return card
 }
 
-// appendSiteLines lists the sites, the broken ones first. Broken sites are
-// always open to see, and the healthy ones unfold on a tap.
+// appendSiteLines lists the sites, the broken ones first. Sites with trouble
+// are always open to see, and the healthy ones unfold on a tap.
 func appendSiteLines(text string, bySite map[siteStatus][]MonitorOverview, total int, now time.Time) string {
 	left := telegramStatusLength - telegramLength(text)
 	listed := 0
@@ -182,7 +190,7 @@ func appendSiteLines(text string, bySite map[siteStatus][]MonitorOverview, total
 		}
 		return strings.Join(list, "\n")
 	}
-	if broken := lines(siteDown, siteFailing); broken != "" {
+	if broken := lines(siteDown, siteFailing, siteTroubled); broken != "" {
 		text += "\n\n" + broken
 	}
 	if others := lines(siteChecking, siteUp, sitePaused); others != "" {
@@ -205,6 +213,8 @@ func siteLine(site MonitorOverview, status siteStatus, now time.Time) string {
 		return fmt.Sprintf("🔵 %s: checking", name)
 	case sitePaused:
 		return fmt.Sprintf("⏸ %s: paused", name)
+	case siteTroubled:
+		return fmt.Sprintf("🟡 %s: %s", name, siteTrouble(site.Monitor, now))
 	default:
 		return fmt.Sprintf("🟢 %s: %s up, %s ms", name, uptimePercent(site.Stats), groupDigits(int(site.Monitor.LastLatencyMS)))
 	}

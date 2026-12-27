@@ -28,11 +28,29 @@ const (
 // storedState is everything except checks. It is small, so each save writes it
 // as a whole; checks go to a journal that only grows.
 type storedState struct {
-	Version   int            `json:"version"`
-	SavedAt   time.Time      `json:"saved_at"`
-	Monitors  []Monitor      `json:"monitors"`
-	Incidents []Incident     `json:"incidents"`
-	Alerts    []*storedAlert `json:"alerts"`
+	Version   int             `json:"version"`
+	SavedAt   time.Time       `json:"saved_at"`
+	Monitors  []storedMonitor `json:"monitors"`
+	Incidents []Incident      `json:"incidents"`
+	Alerts    []*storedAlert  `json:"alerts"`
+}
+
+// storedMonitor is a site with the messages that people already got about it.
+type storedMonitor struct {
+	Monitor
+	Sent sentWarnings `json:"sent_warnings,omitzero"`
+}
+
+// UnmarshalJSON gives a site from before v0.6.0 the usual limit for slow
+// answers.
+func (m *storedMonitor) UnmarshalJSON(content []byte) error {
+	type plain storedMonitor
+	site := plain{Monitor: Monitor{SlowAfterMS: defaultSlowAfterMS}}
+	if err := json.Unmarshal(content, &site); err != nil {
+		return err
+	}
+	*m = storedMonitor(site)
+	return nil
 }
 
 // FileMonitorRepository keeps monitors in memory and on disk. It serves one
@@ -190,25 +208,27 @@ func (r *FileMonitorRepository) save() error {
 func (s *MonitorStore) encodeState(now time.Time) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	state := storedState{Version: stateVersion, SavedAt: now, Monitors: []Monitor{}, Incidents: []Incident{}, Alerts: s.alerts}
+	state := storedState{Version: stateVersion, SavedAt: now, Monitors: []storedMonitor{}, Incidents: []Incident{}, Alerts: s.alerts}
 	for _, monitor := range s.byID {
-		state.Monitors = append(state.Monitors, monitor)
+		state.Monitors = append(state.Monitors, storedMonitor{Monitor: monitor, Sent: s.sent[monitor.ID]})
 	}
 	for _, incident := range s.incidents {
 		state.Incidents = append(state.Incidents, incident)
 	}
-	slices.SortFunc(state.Monitors, func(a, b Monitor) int { return compareString(a.ID, b.ID) })
+	slices.SortFunc(state.Monitors, func(a, b storedMonitor) int { return compareString(a.ID, b.ID) })
 	slices.SortFunc(state.Incidents, func(a, b Incident) int { return compareString(a.ID, b.ID) })
 	return json.Marshal(state)
 }
 
 func (s *MonitorStore) restore(state storedState, now time.Time) {
-	for _, monitor := range state.Monitors {
+	for _, stored := range state.Monitors {
+		monitor := stored.Monitor
 		// Nobody checked anything while the program was off. The time of the last
 		// change says when to start expecting results again.
 		monitor.UpdatedAt = now
 		s.byID[monitor.ID] = monitor
 		s.byURL[monitor.URL] = monitor.ID
+		s.sent[monitor.ID] = stored.Sent
 	}
 	slices.SortFunc(state.Incidents, func(a, b Incident) int { return a.ResolvedAt.Compare(b.ResolvedAt) })
 	for _, incident := range state.Incidents {
@@ -239,7 +259,7 @@ func (s *MonitorStore) replaceWith(other *MonitorStore) map[string]Monitor {
 	s.incidents, s.openIncidentByMonitor = other.incidents, other.openIncidentByMonitor
 	s.resolvedIncidentOrder, s.resolvedIncidentHead = other.resolvedIncidentOrder, other.resolvedIncidentHead
 	s.processedJobs, s.processedJobOrder, s.processedJobHead = other.processedJobs, other.processedJobOrder, other.processedJobHead
-	s.alerts = other.alerts
+	s.alerts, s.sent, s.domainLookups = other.alerts, other.sent, other.domainLookups
 	return previous
 }
 

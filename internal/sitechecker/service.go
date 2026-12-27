@@ -71,7 +71,7 @@ func (s *MonitorService) Update(ctx context.Context, id string, patch MonitorPat
 	if err != nil {
 		return Monitor{}, err
 	}
-	if patch.URL != nil || patch.TimeoutSeconds != nil || patch.ExpectedStatus != nil ||
+	if patch.URL != nil || patch.TimeoutSeconds != nil || patch.ExpectedStatus != nil || patch.ExpectedText != nil ||
 		(patch.Enabled != nil && !*patch.Enabled) {
 		s.metrics.RemoveMonitor(id)
 	}

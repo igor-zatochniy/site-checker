@@ -8,6 +8,8 @@ import { connected, trouble } from './alerts.js';
 import { openNote } from './note.js';
 import { languageOf } from './languages.js';
 import { absencesSince, coverage, share } from './day.js';
+import { loadSpeed, speedView } from './speed.js';
+import { troubles } from './trouble.js';
 
 const CHART = 60;
 const PAGE = 100;
@@ -23,6 +25,7 @@ function open(id) {
 
 export async function load(id = page.id) {
   if (!id) return;
+  loadSpeed(id);
   const to = new Date();
   try {
     const [monitor, checks, incidents, month] = await Promise.all([
@@ -125,18 +128,32 @@ function askDelete(monitor, navigate) {
 
 // Settings
 
+const whole = (low, high) => ({
+  show: String, rule: `Enter a whole number from ${low} to ${format.number(high)}.`,
+  read: (text) => (/^\d+$/.test(text) && Number(text) >= low && Number(text) <= high ? Number(text) : null),
+});
 const FIELDS = [
-  { name: 'interval_seconds', label: 'Check every, seconds', low: 30, high: 86400 },
-  { name: 'expected_status', label: 'Healthy status code', low: 100, high: 599 },
-  { name: 'timeout_seconds', label: 'Wait up to, seconds', low: 1, high: 60 },
+  { name: 'interval_seconds', label: 'Check every, seconds', ...whole(30, 86400) },
+  { name: 'expected_status', label: 'Healthy status code', ...whole(100, 599) },
+  { name: 'timeout_seconds', label: 'Wait up to, seconds', ...whole(1, 60) },
+  {
+    name: 'expected_text', label: 'Text on the page', hint: 'Without this text the site counts as down, even if it answers. Leave it empty to look at the status only.',
+    show: String, read: (text) => (text.length <= 200 ? text : null), rule: 'Enter at most 200 characters.',
+  },
+  {
+    name: 'slow_after_ms', label: 'Slow after, seconds', hint: 'You get a message when most answers take longer for 15 minutes. With 0 you get none.',
+    show: (value) => String(value / 1000), rule: 'Enter 0 or a number from 0.1 to 60.',
+    read: (text) => {
+      const value = /^\d+([.,]\d+)?$/.test(text) ? Math.round(Number(text.replace(',', '.')) * 1000) : -1;
+      return value === 0 || (value >= 100 && value <= 60_000) ? value : null;
+    },
+  },
 ];
+const valueOf = (monitor, name) => monitor[name] ?? '';
 
 function validate() {
   page.errors = {};
-  for (const { name, low, high } of FIELDS) {
-    const value = page.draft[name].trim();
-    if (!/^\d+$/.test(value) || Number(value) < low || Number(value) > high) page.errors[name] = `Enter a whole number from ${low} to ${format.number(high)}.`;
-  }
+  for (const { name, read, rule } of FIELDS) if (read(page.draft[name].trim()) === null) page.errors[name] = rule;
   return FIELDS.find(({ name }) => page.errors[name])?.name;
 }
 
@@ -150,10 +167,11 @@ async function save(event, monitor) {
   }
   const change = {};
   const undo = {};
-  for (const { name } of FIELDS) {
-    if (Number(page.draft[name]) === monitor[name]) continue;
-    change[name] = Number(page.draft[name]);
-    undo[name] = monitor[name];
+  for (const { name, read } of FIELDS) {
+    const value = read(page.draft[name].trim());
+    if (value === valueOf(monitor, name)) continue;
+    change[name] = value;
+    undo[name] = valueOf(monitor, name);
   }
   if (!Object.keys(change).length || await apply(change, 'Settings are saved.', undo)) page.draft = null;
   changed();
@@ -162,22 +180,29 @@ async function save(event, monitor) {
 function settings(monitor, navigate) {
   if (page.draft) {
     return h('form', { class: 'settings-form', novalidate: true, key: 'form', onSubmit: (event) => save(event, monitor) },
-      FIELDS.map(({ name, label }) => h('div', { class: 'field' },
+      FIELDS.map(({ name, label, hint }) => h('div', { class: 'field' },
         h('label', { for: name }, label),
         h('input', {
-          id: name, inputmode: 'numeric', value: page.draft[name], 'aria-invalid': page.errors[name] ? 'true' : null, 'aria-describedby': `${name}-error`,
+          id: name, inputmode: name === 'expected_text' ? null : name === 'slow_after_ms' ? 'decimal' : 'numeric', value: page.draft[name],
+          'aria-invalid': page.errors[name] ? 'true' : null, 'aria-describedby': `${hint ? `${name}-hint ` : ''}${name}-error`,
           onInput: (event) => { page.draft[name] = event.target.value; delete page.errors[name]; changed(); },
         }),
+        hint ? h('span', { id: `${name}-hint`, class: 'hint' }, hint) : null,
         h('span', { id: `${name}-error`, class: 'error', role: 'alert' }, page.errors[name] || ''))),
       h('div', { class: 'dialog-actions' },
         h('button', { type: 'submit', class: 'button' }, 'Save settings'),
         h('button', { type: 'button', class: 'button ghost', onClick: () => { page.draft = null; changed(); } }, 'Cancel')));
   }
+  const [certificate, domain] = [format.time(monitor.certificate_expires_at), format.time(monitor.domain_expires_at)];
   const line = (term, value) => h('div', {}, h('dt', {}, term), h('dd', {}, value));
   return h('div', { key: 'facts' },
     h('dl', { class: 'facts' },
       line('Check every', format.every(monitor.interval_seconds)),
       line('Healthy', `Status ${monitor.expected_status} within ${monitor.timeout_seconds} s`),
+      monitor.expected_text ? line('Text on the page', `“${monitor.expected_text}”`) : null,
+      line('Slow', monitor.slow_after_ms ? `More than ${format.seconds(monitor.slow_after_ms)}` : 'No messages'),
+      certificate ? line('Certificate', `Until ${format.fullDay(certificate)}`) : null,
+      monitor.domain ? line('Domain', domain ? `Until ${format.fullDay(domain)}` : `The .${monitor.domain.split('.').pop()} registry does not tell`) : null,
       monitor.client_language ? line('Client reads', languageOf(monitor.client_language).name) : null,
       line('Added', format.fullDay(format.time(monitor.created_at)))),
     h('button', { type: 'button', class: 'text-button danger', onClick: () => askDelete(monitor, navigate) }, 'Delete this site'));
@@ -319,12 +344,13 @@ export function siteView(id, navigate) {
       h('h2', { id: 'help-title' }, `What “${problem.short}” usually means`),
       h('p', {}, format.meaning(problem.kind)),
       monitor.last_error ? h('details', {}, h('summary', {}, 'Technical text for the host'), h('code', {}, monitor.last_error)) : null) : null,
+    troubles(monitor).map(({ kind, title, text }) => h('section', { class: 'help', 'aria-label': title, key: `trouble-${kind}` }, h('h2', {}, title), h('p', {}, text))),
     h('div', { class: 'columns' },
-      h('div', { class: 'column-main' }, month(), latest(monitor)),
+      h('div', { class: 'column-main' }, stats?.checks_total ? speedView(monitor.slow_after_ms) : null, month(), latest(monitor)),
       h('aside', { class: 'panel column-side' },
         h('h2', {}, 'Incidents'), incidentList(),
         h('div', { class: 'section-head' }, h('h2', {}, 'Settings'),
-          page.draft ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => { page.draft = Object.fromEntries(FIELDS.map(({ name }) => [name, String(monitor[name])])); page.errors = {}; changed(); } }, 'Edit')),
+          page.draft ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => { page.draft = Object.fromEntries(FIELDS.map(({ name, show }) => [name, show(valueOf(monitor, name))])); page.errors = {}; changed(); } }, 'Edit')),
         settings(monitor, navigate))),
   ], { banner });
 }

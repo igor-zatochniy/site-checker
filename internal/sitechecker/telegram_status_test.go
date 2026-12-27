@@ -36,6 +36,9 @@ func TestTelegramStatusCard(t *testing.T) {
 	late := func(item *MonitorOverview) {
 		item.Monitor.LastCheckedAt, item.Monitor.UpdatedAt = now.Add(-time.Hour), now.Add(-time.Hour)
 	}
+	domainEnds := func(item *MonitorOverview) { item.Monitor.DomainExpiresAt = now.Add(daysOf(12)) }
+	certificateEnds := func(item *MonitorOverview) { item.Monitor.CertificateExpiresAt = now.Add(47 * time.Hour) }
+	slow := func(item *MonitorOverview) { item.Monitor.SlowSince = now.Add(-9 * time.Minute) }
 	const since = `<tg-time unix="1798293060" format="t">13:51 UTC</tg-time>`
 
 	for name, test := range map[string]struct {
@@ -62,6 +65,11 @@ func TestTelegramStatusCard(t *testing.T) {
 		"a glitch among two": {[]MonitorOverview{site("up.example", 312, nil), site("f.example", 0, broken(2, "EOF"))}, telegramBannerFailing,
 			"🟠 <b>f.example missed 2 checks</b>\nIt may be a short glitch. A site counts as down after 3 failures in a row." +
 				"\n\n<blockquote expandable>🟢 up.example: 100% up, 312 ms</blockquote>"},
+		"trouble ahead": {[]MonitorOverview{site("up.example", 312, nil), site("d.example", 90, domainEnds), site("s.example", 4000, slow)}, telegramBannerAllUp,
+			"🟢 <b>All 3 sites are up</b>\n3,600 checks in the last 7 days, none failed.\n\n🟡 d.example: the domain ends in 12 days\n🟡 s.example: slow since " + since +
+				"\n\n<blockquote expandable>🟢 up.example: 100% up, 312 ms</blockquote>"},
+		"one site with trouble": {[]MonitorOverview{site("a.example", 312, certificateEnds)}, telegramBannerAllUp,
+			"🟢 <b>a.example is up</b>\nIt answered in 312 ms. 1,200 checks in the last 7 days, none failed.\n🟡 But the certificate ends in 47 hours."},
 		"all paused":   {[]MonitorOverview{site("a.example", 0, paused)}, "", "⏸ <b>All checks are paused</b>\nNobody hears about an outage until you resume them."},
 		"first checks": {[]MonitorOverview{site("a.example", 0, fresh)}, telegramBannerConnected, "🔵 <b>Checking 1 site</b>\nThe first results arrive in a few seconds."},
 		"checks stopped": {[]MonitorOverview{site("a.example", 90, late), site("b.example", 0, paused)}, "",

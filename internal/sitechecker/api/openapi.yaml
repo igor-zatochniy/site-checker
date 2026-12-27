@@ -937,6 +937,10 @@ components:
           default: true
         client_language:
           $ref: "#/components/schemas/ClientLanguage"
+        expected_text:
+          $ref: "#/components/schemas/ExpectedText"
+        slow_after_ms:
+          $ref: "#/components/schemas/SlowAfter"
     MonitorPatch:
       type: object
       additionalProperties: false
@@ -962,10 +966,14 @@ components:
           type: boolean
         client_language:
           $ref: "#/components/schemas/ClientLanguage"
+        expected_text:
+          $ref: "#/components/schemas/ExpectedText"
+        slow_after_ms:
+          $ref: "#/components/schemas/SlowAfter"
     Monitor:
       type: object
       additionalProperties: false
-      required: [id, url, interval_seconds, timeout_seconds, expected_status, status, enabled, next_check_at, created_at, updated_at]
+      required: [id, url, interval_seconds, timeout_seconds, expected_status, status, enabled, next_check_at, created_at, updated_at, slow_after_ms]
       properties:
         id:
           type: string
@@ -1011,6 +1019,44 @@ components:
           type: string
         client_language:
           $ref: "#/components/schemas/ClientLanguage"
+        expected_text:
+          $ref: "#/components/schemas/ExpectedText"
+        slow_after_ms:
+          $ref: "#/components/schemas/SlowAfter"
+        slow_since:
+          type: string
+          format: date-time
+          description: Since when most answers take longer than slow_after_ms. Absent while the site is fast enough.
+        certificate_issued_at:
+          type: string
+          format: date-time
+        certificate_expires_at:
+          type: string
+          format: date-time
+          description: End of the HTTPS certificate that the last check met. If the address redirects, this is the certificate that ends first.
+        domain:
+          type: string
+          description: Registered name behind the address, such as example.co.uk. Absent for an IP address and for a name below a shared domain.
+          example: example.com
+        domain_expires_at:
+          type: string
+          format: date-time
+          description: End of the registration of the domain. Absent if the registry does not publish it.
+        domain_checked_at:
+          type: string
+          format: date-time
+          description: When the registry was last asked.
+    ExpectedText:
+      type: string
+      maxLength: 200
+      description: Text that has to be on the page, no matter in which case or between which tags. Without it a check fails. Empty turns this off.
+      example: Add to cart
+    SlowAfter:
+      type: integer
+      minimum: 0
+      maximum: 60000
+      default: 3000
+      description: Longest answer in milliseconds that is still fast enough, at least 100. A message goes out if most answers of 15 minutes take longer. 0 turns this off.
     ClientLanguage:
       type: string
       enum: ["", en, uk, ru, de]

@@ -1,6 +1,7 @@
 package sitechecker
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -21,7 +22,7 @@ const (
 type storedAlert struct {
 	ID           string       `json:"id"`
 	Key          string       `json:"key"`
-	IncidentID   string       `json:"incident_id"`
+	IncidentID   string       `json:"incident_id"` // empty for a warning
 	MonitorID    string       `json:"monitor_id"`
 	Channel      string       `json:"channel"`
 	Payload      AlertPayload `json:"payload"`
@@ -102,6 +103,28 @@ func (s *MonitorStore) alertAboutIncidentLocked(incident Incident, record CheckR
 	s.incidents[incident.ID] = incident
 }
 
+// watchSiteLocked looks for trouble that is not an outage.
+func (s *MonitorStore) watchSiteLocked(monitor Monitor, record CheckRecord, policy AlertPolicy, now time.Time) Monitor {
+	var usualLatency int64
+	if monitor.slowTurnPossible(record) {
+		checks := s.checks[monitor.ID]
+		first := len(checks)
+		for first > 0 && now.Sub(checks[first-1].CheckedAt) < monitor.slowWindow() {
+			first--
+		}
+		usualLatency, _ = monitor.slowTurn(checks[first:], now)
+		s.byID[monitor.ID] = monitor
+	}
+	if policy.Enabled {
+		sent := s.sent[monitor.ID]
+		for _, warning := range warnAboutSite(monitor, usualLatency, &sent, now) {
+			s.enqueueAlertLocked(warning.Payload, policy, warning.Key, now)
+		}
+		s.sent[monitor.ID] = sent
+	}
+	return monitor
+}
+
 func (s *MonitorStore) enqueueAlertLocked(payload AlertPayload, policy AlertPolicy, key string, now time.Time) {
 	for _, channel := range policy.channels() {
 		channelKey := key
@@ -142,7 +165,7 @@ func (s *MonitorStore) ClaimAlerts(limit int, now time.Time, leaseTimeout time.D
 			continue
 		}
 		// Messages about one incident arrive in order in each channel.
-		line := alert.IncidentID + ":" + alert.Channel
+		line := cmp.Or(alert.IncidentID, alert.ID) + ":" + alert.Channel
 		due := (alert.Status == alertStatusPending && !alert.AvailableAt.After(now)) ||
 			(alert.Status == alertStatusProcessing && !alert.LockedUntil.After(now))
 		if due && !busy[line] && len(events) < limit && !slices.Contains(held, alert.ID) {

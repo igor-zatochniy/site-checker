@@ -68,8 +68,8 @@ For several copies behind a load balancer, there is the version with PostgreSQL 
 
 Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
 
-- **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, a slow answer, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
-- **One site.** The last 60 checks, 30 days of history, incidents, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
+- **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, slow answers, a certificate or a domain that ends soon, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
+- **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
 - **Report.** A client report for a week or a month in the language of the client, with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
 
@@ -78,6 +78,13 @@ Press **Ctrl K** to find any site or action by a few letters. The panel follows 
 The panel makes no requests to other hosts, runs under a strict Content Security Policy, works on a phone, and is built for keyboards and screen readers. It talks to the same API as every other client. The API key is exchanged for an `HttpOnly`, `SameSite=Strict` session cookie and is not stored in the browser. Sessions are stateless and signed with a key derived from `API_KEY`, so they work across API replicas. Signing out removes the cookie from that browser; changing `API_KEY` ends every session.
 
 Serve the panel over HTTPS outside a local network. Behind a reverse proxy, forward `X-Forwarded-Proto` so that the session cookie becomes `Secure`, and keep the original `Host` header.
+
+### What counts as healthy
+
+A site is healthy if it answers with the expected status in time. You can ask for more, for all new sites under **Add sites → Change what counts as healthy**, and for one site under **Settings → Edit**:
+
+- **Text on the page.** A shop can answer with status 200 and still show an empty page or an error. Enter a text that has to be there, such as the name of the shop or the button to buy, and the site counts as down without it. Tags, line breaks, and capital letters make no difference. The first 2 MB of the page are searched, as the server sends them: a text that a script adds later in the browser is not there.
+- **Slow after.** The longest answer that is still fast enough, 3 seconds unless you change it. Slow answers are not an outage, but you hear about them.
 
 ## Messages
 
@@ -100,6 +107,17 @@ If a whole server stops, you get one message about all its sites, not one for ea
 > 🔴 **5 sites are down**
 > No answer since 02:05. They stopped within a minute of each other, which usually means one server.
 
+You also hear about trouble before it stops a site:
+
+> 🟡 **The certificate of kvitka-shop.example ends in 13 days**
+> It is valid until 10 January 2027 and should have renewed itself by now, so ask the host why it did not. After that browsers warn visitors away.
+
+- **Certificate:** 14, 7, 3, and 1 days before its end. A certificate for 45 days or less starts later, because it renews itself later.
+- **Domain:** 30, 14, 7, 3, and 1 days before the registration ends, and when it is over. Once a day Site Checker asks the registry over [RDAP](https://about.rdap.org). Some registries do not publish the date, such as the ones of `.de` and `.eu`; then the panel says so.
+- **Slow answers:** when two thirds of the answers within 15 minutes take longer than the limit of the site, and when it is fast again.
+
+These messages do not count as outages and leave the uptime as it is. Those that can wait come without a sound.
+
 Send `/status` to the bot at any time to see how all your sites are doing. The bot answers only in the connected chat.
 
 Open **Incidents → Connect messages** in the panel. It explains how to create a bot, finds the chat ID, and shows the lines for `.env`:
@@ -113,7 +131,7 @@ COMPOSE_PROFILES=alerts
 Restart with `docker compose up --build -d`, then press **Send a test message**.
 
 - A message goes out after `ALERT_FAILURE_THRESHOLD` failures in a row. The first reminder comes `ALERT_COOLDOWN` later, and each next pause is twice as long: an outage of eight hours makes six messages, not forty-eight.
-- A message in Telegram waits for up to 75 seconds if other sites are failing at the same moment. A message about a single site never waits. The webhook gets each site by itself and at once.
+- A message in Telegram waits for up to 75 seconds if other sites are failing at the same moment. A message about an outage of a single site never waits. The webhook gets each site by itself and at once.
 - The recovery message goes out only if there was a message about the outage, so a short glitch stays silent. Pausing a site also closes its incident silently.
 - Messages about one outage arrive in order. If Telegram does not answer, they wait and retry.
 - If a message cannot be delivered, for example because the bot is blocked, the panel says so and explains what to do.
@@ -122,7 +140,17 @@ Restart with `docker compose up --build -d`, then press **Send a test message**.
 - If a group does not allow pictures, the message arrives as text.
 - Use a bot of its own for Site Checker. If another program reads the messages of the same bot, alerts still arrive, but `/status` and the buttons do not work.
 
-`ALERT_WEBHOOK_URL` works instead of Telegram or together with it. It receives JSON with `event_type` `incident.failure` or `incident.recovery`, and with `test` for a test message.
+`ALERT_WEBHOOK_URL` works instead of Telegram or together with it. It receives JSON with one of these values of `event_type`:
+
+| `event_type` | Meaning |
+| --- | --- |
+| `incident.failure`, `incident.recovery` | A site is down, or back up. |
+| `certificate.expiring` | The certificate ends at `expires_at`. |
+| `domain.expiring` | The registration of `domain` ends at `expires_at`. |
+| `response.slow`, `response.recovery` | Since `started_at` the site usually answers in `latency_ms`, which is more than `slow_after_ms`, or it is fast again. |
+| `test` | A test message. |
+
+Only the first two have an `incident_id`.
 
 ## Technology
 
@@ -499,6 +527,7 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `HTTPS_DOMAIN` | empty | Domain of the panel, such as `checks.example.com`. The program answers there itself, with a certificate from Let's Encrypt, whose [terms](https://letsencrypt.org/repository/) you accept this way. |
 | `HTTPS_ADDR`, `HTTPS_REDIRECT_ADDR` | `:443`, `:80` | Where `HTTPS_DOMAIN` is served, and where plain HTTP is redirected to it. |
 | `ACME_DIRECTORY_URL` | Let's Encrypt | Another certificate authority that speaks ACME. |
+| `DOMAIN_LOOKUPS` | `true` | Asks the registries once a day when the domains of the sites end. The registries see the names of the domains; `false` turns this off. |
 | `DAILY_COPIES` | `false`, `true` on a server set up with `install` | Makes an encrypted [copy of the data](#copies-of-your-data) every day in the folder `backups` inside `DATA_DIR`. Requires `STORAGE_TYPE=file`. |
 | `DAILY_COPIES_PASSWORD` | `API_KEY` | Password that opens the daily copies, at least 8 characters. |
 | `DATABASE_URL` | empty | PostgreSQL connection string. Required for `STORAGE_TYPE=postgres`. |

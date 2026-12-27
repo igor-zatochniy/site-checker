@@ -73,6 +73,7 @@ var configEnvKeys = []string{
 	"ENABLE_PPROF",
 	"DAILY_COPIES",
 	"DAILY_COPIES_PASSWORD",
+	"DOMAIN_LOOKUPS",
 }
 
 func cleanConfigEnv(t *testing.T) {
@@ -143,6 +144,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 	if cfg.RetentionEnabled {
 		t.Fatal("RetentionEnabled = true, want false")
+	}
+	if !cfg.DomainLookups {
+		t.Fatal("DomainLookups = false, want true")
 	}
 	if cfg.RetentionInterval != time.Minute || cfg.RetentionBatchSize != 10000 {
 		t.Fatalf("retention schedule = interval:%s batch:%d", cfg.RetentionInterval, cfg.RetentionBatchSize)

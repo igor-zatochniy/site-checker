@@ -1,6 +1,7 @@
 package sitechecker
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -14,9 +15,11 @@ import (
 )
 
 type CheckJob struct {
-	URL        string
-	Sequence   uint64
-	EnqueuedAt time.Time
+	URL string
+	// ExpectedText has to be on the page, unless it is empty.
+	ExpectedText string
+	Sequence     uint64
+	EnqueuedAt   time.Time
 }
 
 type CheckResult struct {
@@ -29,6 +32,8 @@ type CheckResult struct {
 	BytesRead  int64
 	Error      string
 	CheckedAt  time.Time
+	// Certificate is the one that ends first on the way to the page.
+	Certificate SiteCertificate
 }
 
 type Checker struct {
@@ -42,13 +47,17 @@ func NewChecker(client *http.Client, cfg Config, _ *Metrics) *Checker {
 
 func (c *Checker) Check(ctx context.Context, job CheckJob) (result CheckResult) {
 	startedAt := time.Now()
+	var answeredAt time.Time
 	result = CheckResult{
 		URL:       job.URL,
 		Sequence:  job.Sequence,
 		CheckedAt: startedAt,
 	}
 	defer func() {
-		duration := time.Since(startedAt)
+		if answeredAt.IsZero() {
+			answeredAt = time.Now()
+		}
+		duration := answeredAt.Sub(startedAt)
 		if duration <= 0 {
 			duration = time.Nanosecond
 		}
@@ -72,9 +81,14 @@ func (c *Checker) Check(ctx context.Context, job CheckJob) (result CheckResult) 
 	defer resp.Body.Close()
 
 	result.StatusCode = resp.StatusCode
-	bytesRead, readErr := io.Copy(io.Discard, io.LimitReader(resp.Body, c.cfg.MaxBodyBytes))
+	result.Certificate = certificateOf(resp)
+	var page bytes.Buffer
+	var start io.Writer = io.Discard
+	if job.ExpectedText != "" {
+		start = &page
+	}
+	bytesRead, readErr := io.Copy(start, io.LimitReader(resp.Body, c.cfg.MaxBodyBytes))
 	result.BytesRead = bytesRead
-
 	if readErr != nil {
 		result.Error = readErr.Error()
 		return result
@@ -83,9 +97,39 @@ func (c *Checker) Check(ctx context.Context, job CheckJob) (result CheckResult) 
 		result.Error = fmt.Sprintf("unexpected status %d", resp.StatusCode)
 		return result
 	}
+	if job.ExpectedText != "" {
+		// The answer time means the same for every site, so the rest of the page
+		// does not count.
+		answeredAt = time.Now()
+		rest, readErr := io.Copy(&page, io.LimitReader(resp.Body, largestPage-bytesRead))
+		result.BytesRead += rest
+		if !pageContains(page.Bytes(), resp.Header.Get("Content-Type"), job.ExpectedText) {
+			result.Error = errExpectedTextMissing
+			if readErr != nil {
+				result.Error, answeredAt = readErr.Error(), time.Time{}
+			}
+			return result
+		}
+	}
 
 	result.Healthy = true
 	return result
+}
+
+// certificateOf looks at all the addresses that led to the page. If one of
+// them loses its certificate, visitors do not get to the page either.
+func certificateOf(resp *http.Response) SiteCertificate {
+	var earliest SiteCertificate
+	for ; resp != nil; resp = resp.Request.Response {
+		if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+			continue
+		}
+		certificate := resp.TLS.PeerCertificates[0]
+		if earliest.ExpiresAt.IsZero() || certificate.NotAfter.Before(earliest.ExpiresAt) {
+			earliest = SiteCertificate{IssuedAt: certificate.NotBefore.UTC(), ExpiresAt: certificate.NotAfter.UTC()}
+		}
+	}
+	return earliest
 }
 
 func checkerErrorText(err error) string {
@@ -113,7 +157,7 @@ func (c *Checker) CheckMonitor(ctx context.Context, monitor Monitor) CheckResult
 	cfg.ExpectedStatus = policy
 	cfg.UserAgent = c.cfg.UserAgent
 	checker := Checker{client: c.client, cfg: cfg}
-	result := checker.Check(ctx, CheckJob{URL: monitor.URL})
+	result := checker.Check(ctx, CheckJob{URL: monitor.URL, ExpectedText: monitor.ExpectedText})
 	result.MonitorID = monitor.ID
 	result.Sequence = 0
 	return result
@@ -134,6 +178,8 @@ func CheckRecordFromResult(result CheckResult) CheckRecord {
 		Error:      storableText(result.Error),
 		Success:    result.Healthy,
 		CheckedAt:  result.CheckedAt.UTC(),
+
+		Certificate: result.Certificate,
 	}
 }
 

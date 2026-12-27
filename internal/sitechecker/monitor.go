@@ -63,6 +63,20 @@ type Monitor struct {
 	// ClientLanguage is the language of the notes and reports about this site.
 	// It is empty until somebody chooses one.
 	ClientLanguage string `json:"client_language,omitempty"`
+	// ExpectedText has to be on the page. Empty means that any page is fine.
+	ExpectedText string `json:"expected_text,omitempty"`
+	// SlowAfterMS is the longest answer that is still fast enough. With zero
+	// nobody hears about slow answers.
+	SlowAfterMS int `json:"slow_after_ms"`
+	// SlowSince is set while the site answers slowly.
+	SlowSince            time.Time `json:"slow_since,omitzero"`
+	CertificateIssuedAt  time.Time `json:"certificate_issued_at,omitzero"`
+	CertificateExpiresAt time.Time `json:"certificate_expires_at,omitzero"`
+	// Domain is the registered name behind the address, such as example.co.uk.
+	Domain string `json:"domain,omitempty"`
+	// DomainExpiresAt is unset if the registry does not tell the date.
+	DomainExpiresAt time.Time `json:"domain_expires_at,omitzero"`
+	DomainCheckedAt time.Time `json:"domain_checked_at,omitzero"`
 }
 
 type CheckRecord struct {
@@ -74,6 +88,8 @@ type CheckRecord struct {
 	Error      string    `json:"error,omitempty"`
 	Success    bool      `json:"success"`
 	CheckedAt  time.Time `json:"checked_at"`
+	// Certificate is empty if the site answered without HTTPS.
+	Certificate SiteCertificate `json:"-"`
 }
 
 type CheckJobRecord struct {
@@ -159,6 +175,15 @@ type MonitorInput struct {
 	ExpectedStatus  int    `json:"expected_status"`
 	Enabled         *bool  `json:"enabled,omitempty"`
 	ClientLanguage  string `json:"client_language,omitempty"`
+	ExpectedText    string `json:"expected_text,omitempty"`
+	SlowAfterMS     *int   `json:"slow_after_ms,omitempty"`
+}
+
+func (input MonitorInput) slowAfterMS() int {
+	if input.SlowAfterMS == nil {
+		return defaultSlowAfterMS
+	}
+	return *input.SlowAfterMS
 }
 
 type MonitorPatch struct {
@@ -168,6 +193,73 @@ type MonitorPatch struct {
 	ExpectedStatus  *int    `json:"expected_status,omitempty"`
 	Enabled         *bool   `json:"enabled,omitempty"`
 	ClientLanguage  *string `json:"client_language,omitempty"`
+	ExpectedText    *string `json:"expected_text,omitempty"`
+	SlowAfterMS     *int    `json:"slow_after_ms,omitempty"`
+}
+
+// apply returns the monitor with the changes and says whether its checks now
+// mean something else. Then what is known about the site no longer counts.
+func (patch MonitorPatch) apply(monitor Monitor, policy *NetworkPolicy) (updated Monitor, semanticsChanged bool, err error) {
+	updated = monitor
+	if patch.URL != nil {
+		updated.URL = *patch.URL
+	}
+	if patch.IntervalSeconds != nil {
+		updated.IntervalSeconds = *patch.IntervalSeconds
+	}
+	if patch.TimeoutSeconds != nil {
+		updated.TimeoutSeconds = *patch.TimeoutSeconds
+	}
+	if patch.ExpectedStatus != nil {
+		updated.ExpectedStatus = *patch.ExpectedStatus
+	}
+	if patch.Enabled != nil {
+		updated.Enabled = *patch.Enabled
+	}
+	if patch.ClientLanguage != nil {
+		updated.ClientLanguage = *patch.ClientLanguage
+	}
+	if patch.ExpectedText != nil {
+		updated.ExpectedText = cleanExpectedText(*patch.ExpectedText)
+	}
+	if patch.SlowAfterMS != nil {
+		updated.SlowAfterMS = *patch.SlowAfterMS
+	}
+	if err := validateMonitorInput(MonitorInput{
+		URL:             updated.URL,
+		IntervalSeconds: updated.IntervalSeconds,
+		TimeoutSeconds:  updated.TimeoutSeconds,
+		ExpectedStatus:  updated.ExpectedStatus,
+		Enabled:         &updated.Enabled,
+		ClientLanguage:  updated.ClientLanguage,
+		ExpectedText:    updated.ExpectedText,
+		SlowAfterMS:     &updated.SlowAfterMS,
+	}, policy); err != nil {
+		return Monitor{}, false, err
+	}
+	if updated.URL != monitor.URL {
+		updated.CertificateIssuedAt, updated.CertificateExpiresAt = time.Time{}, time.Time{}
+		updated.Domain, updated.DomainExpiresAt, updated.DomainCheckedAt = "", time.Time{}, time.Time{}
+	}
+	if updated.URL != monitor.URL || updated.SlowAfterMS != monitor.SlowAfterMS || !updated.Enabled {
+		updated.SlowSince = time.Time{}
+	}
+	semanticsChanged = updated.URL != monitor.URL ||
+		updated.TimeoutSeconds != monitor.TimeoutSeconds ||
+		updated.ExpectedStatus != monitor.ExpectedStatus ||
+		updated.ExpectedText != monitor.ExpectedText
+	return updated, semanticsChanged, nil
+}
+
+// after returns the messages that still count once a person changed the site.
+func (w sentWarnings) after(previous, updated Monitor) sentWarnings {
+	if updated.URL != previous.URL {
+		return sentWarnings{}
+	}
+	if updated.SlowSince.IsZero() && !previous.SlowSince.IsZero() {
+		w.SlowSince = time.Time{}
+	}
+	return w
 }
 
 type MonitorStore struct {
@@ -188,6 +280,8 @@ type MonitorStore struct {
 	processedJobOrder     []string
 	processedJobHead      int
 	alerts                []*storedAlert
+	sent                  map[string]sentWarnings
+	domainLookups         map[string]time.Time // when to ask the registry again
 	historyLimit          int
 }
 
@@ -205,6 +299,8 @@ func NewMonitorStore(policy *NetworkPolicy) *MonitorStore {
 		resolvedIncidentOrder: make([]string, 0, maxRetainedResolvedIncidents),
 		processedJobs:         make(map[string]struct{}),
 		processedJobOrder:     make([]string, 0, maxProcessedJobIDs),
+		sent:                  make(map[string]sentWarnings),
+		domainLookups:         make(map[string]time.Time),
 		historyLimit:          maxChecksPerMonitor,
 	}
 }
@@ -232,6 +328,7 @@ func (s *MonitorStore) Count() int {
 }
 
 func (s *MonitorStore) Create(input MonitorInput) (Monitor, error) {
+	input.ExpectedText = cleanExpectedText(input.ExpectedText)
 	if err := validateMonitorInput(input, s.policy); err != nil {
 		return Monitor{}, err
 	}
@@ -258,6 +355,8 @@ func (s *MonitorStore) Create(input MonitorInput) (Monitor, error) {
 		CreatedAt:       now,
 		UpdatedAt:       now,
 		ClientLanguage:  input.ClientLanguage,
+		ExpectedText:    input.ExpectedText,
+		SlowAfterMS:     input.slowAfterMS(),
 	}
 
 	s.mu.Lock()
@@ -317,39 +416,10 @@ func (s *MonitorStore) Update(id string, patch MonitorPatch) (Monitor, error) {
 		return Monitor{}, ErrMonitorNotFound
 	}
 
-	updated := monitor
-	if patch.URL != nil {
-		updated.URL = *patch.URL
-	}
-	if patch.IntervalSeconds != nil {
-		updated.IntervalSeconds = *patch.IntervalSeconds
-	}
-	if patch.TimeoutSeconds != nil {
-		updated.TimeoutSeconds = *patch.TimeoutSeconds
-	}
-	if patch.ExpectedStatus != nil {
-		updated.ExpectedStatus = *patch.ExpectedStatus
-	}
-	if patch.Enabled != nil {
-		updated.Enabled = *patch.Enabled
-	}
-	if patch.ClientLanguage != nil {
-		updated.ClientLanguage = *patch.ClientLanguage
-	}
-
-	if err := validateMonitorInput(MonitorInput{
-		URL:             updated.URL,
-		IntervalSeconds: updated.IntervalSeconds,
-		TimeoutSeconds:  updated.TimeoutSeconds,
-		ExpectedStatus:  updated.ExpectedStatus,
-		Enabled:         &updated.Enabled,
-		ClientLanguage:  updated.ClientLanguage,
-	}, s.policy); err != nil {
+	updated, checkSemanticsChanged, err := patch.apply(monitor, s.policy)
+	if err != nil {
 		return Monitor{}, err
 	}
-	checkSemanticsChanged := updated.URL != monitor.URL ||
-		updated.TimeoutSeconds != monitor.TimeoutSeconds ||
-		updated.ExpectedStatus != monitor.ExpectedStatus
 	intervalChanged := updated.IntervalSeconds != monitor.IntervalSeconds
 	enabledChanged := updated.Enabled != monitor.Enabled
 
@@ -390,6 +460,10 @@ func (s *MonitorStore) Update(id string, patch MonitorPatch) (Monitor, error) {
 	}
 
 	s.byID[id] = updated
+	s.sent[id] = s.sent[id].after(monitor, updated)
+	if updated.URL != monitor.URL {
+		delete(s.domainLookups, id)
+	}
 	return updated, nil
 }
 
@@ -434,6 +508,8 @@ func (s *MonitorStore) Delete(id string) error {
 	delete(s.byID, id)
 	delete(s.byURL, monitor.URL)
 	delete(s.checks, id)
+	delete(s.sent, id)
+	delete(s.domainLookups, id)
 	if jobID, exists := s.activeJobByMonitor[id]; exists {
 		delete(s.checkJobs, jobID)
 		delete(s.activeJobByMonitor, id)
@@ -922,6 +998,7 @@ func (s *MonitorStore) AddCheckWithAlerts(record CheckRecord, lease ProcessingLe
 	monitor.LastLatencyMS = record.LatencyMS
 	monitor.LastCheckedAt = now
 	monitor.LastError = record.Error
+	monitor.learnCertificate(record)
 	if job.Kind == checkJobKindScheduled {
 		monitor.NextCheckAt = now.Add(time.Duration(monitor.IntervalSeconds) * time.Second)
 	}
@@ -936,7 +1013,7 @@ func (s *MonitorStore) AddCheckWithAlerts(record CheckRecord, lease ProcessingLe
 	if incident, changed := s.updateIncident(record, now); changed {
 		s.alertAboutIncidentLocked(incident, record, monitor.URL, alertPolicy, now)
 	}
-	return monitor, nil
+	return s.watchSiteLocked(monitor, record, alertPolicy, now), nil
 }
 
 func (s *MonitorStore) rememberProcessedJobLocked(jobID string) {
@@ -1155,7 +1232,10 @@ func validateMonitorInput(input MonitorInput, policy *NetworkPolicy) error {
 	if input.ClientLanguage != "" && languageOf(input.ClientLanguage) == nil {
 		return fmt.Errorf("%w: client_language is not supported", ErrInvalidMonitor)
 	}
-	return nil
+	if limit := input.slowAfterMS(); limit != 0 && (limit < minSlowAfterMS || limit > maxSlowAfterMS) {
+		return fmt.Errorf("%w: slow_after_ms must be between %d and %d, or 0 to turn the warning off", ErrInvalidMonitor, minSlowAfterMS, maxSlowAfterMS)
+	}
+	return validateExpectedText(input.ExpectedText)
 }
 
 func newMonitorID() string {

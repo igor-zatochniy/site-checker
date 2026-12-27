@@ -18,6 +18,8 @@ export function time(value) {
 
 export const number = (value) => numberFormat.format(Math.round(value));
 export const milliseconds = (value) => `${number(value)} ms`;
+// "640 ms", "2.4 s", "3 s"
+export const seconds = (value) => (value < 1000 ? milliseconds(value) : `${Number((value / 1000).toFixed(1))} s`);
 export const plural = (count, one, many = `${one}s`) => `${number(count)} ${count === 1 ? one : many}`;
 export const sentence = (text) => text[0].toUpperCase() + text.slice(1);
 export const clock = (date) => clockFormat.format(date);
@@ -105,6 +107,7 @@ export function siteName(url) {
 }
 
 const REASONS = [
+  { kind: 'text', pattern: /^expected text is not on the page/, short: () => 'Text not found' },
   { kind: 'timeout', pattern: /deadline exceeded|timeout|timed out/i, short: (_, wait) => (wait ? `No answer in ${wait} s` : 'No answer') },
   { kind: 'domain', pattern: /no such host|server misbehaving|lookup /i, short: () => 'Domain not found' },
   { kind: 'certificate', pattern: /x509|certificate|tls:/i, short: () => 'Certificate problem' },
@@ -136,6 +139,7 @@ function statusKind(status) {
 }
 
 const MEANINGS = {
+  text: 'The site answers, but the text that you wait for is not on the page. It may be empty or show an error to visitors, so open it and look.',
   timeout: 'The server is overloaded, or it hangs on a slow page. Start with the hosting panel.',
   domain: 'The domain has expired, or its DNS records changed. Start with the domain registrar.',
   certificate: 'The HTTPS certificate has expired or belongs to another domain. Browsers show visitors a warning.',

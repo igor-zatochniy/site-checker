@@ -131,6 +131,7 @@ type Config struct {
 	ACMEDirectoryURL          string
 	DailyCopies               bool
 	DailyCopiesPassword       string
+	DomainLookups             bool
 }
 
 // AlertChannels lists where alerts go. An empty list means that nobody gets
@@ -283,6 +284,8 @@ func LoadConfig() (Config, error) {
 			errs = append(errs, fmt.Errorf("DAILY_COPIES_PASSWORD must contain at least %d characters when DAILY_COPIES=true and there is no API_KEY", minCopyPasswordLength))
 		}
 	}
+
+	cfg.DomainLookups = envBool("DOMAIN_LOOKUPS", true, &errs)
 
 	statusPolicy, err := ParseStatusPolicy(envString("EXPECTED_STATUS", defaultExpectedStatus))
 	if err != nil {

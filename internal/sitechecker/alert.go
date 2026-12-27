@@ -25,6 +25,11 @@ const (
 	alertEventIncidentRecovery = "incident.recovery"
 	alertEventTest             = "test"
 
+	alertEventCertificateExpiring = "certificate.expiring"
+	alertEventDomainExpiring      = "domain.expiring"
+	alertEventResponseSlow        = "response.slow"
+	alertEventResponseRecovery    = "response.recovery"
+
 	alertChannelWebhook  = "webhook"
 	alertChannelTelegram = "telegram"
 
@@ -73,7 +78,7 @@ func (p AlertPolicy) channels() []string {
 
 type AlertPayload struct {
 	EventType           string    `json:"event_type"`
-	IncidentID          string    `json:"incident_id"`
+	IncidentID          string    `json:"incident_id,omitempty"`
 	MonitorID           string    `json:"monitor_id"`
 	URL                 string    `json:"url"`
 	StatusCode          int       `json:"status_code"`
@@ -83,6 +88,10 @@ type AlertPayload struct {
 	CheckedAt           time.Time `json:"checked_at"`
 	StartedAt           time.Time `json:"started_at,omitzero"`
 	ResolvedAt          time.Time `json:"resolved_at,omitzero"`
+	Domain              string    `json:"domain,omitempty"`
+	ExpiresAt           time.Time `json:"expires_at,omitzero"`
+	LatencyMS           int64     `json:"latency_ms,omitempty"`
+	SlowAfterMS         int       `json:"slow_after_ms,omitempty"`
 }
 
 type AlertOutboxEvent struct {

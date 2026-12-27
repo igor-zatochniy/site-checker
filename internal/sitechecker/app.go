@@ -169,6 +169,11 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 		}
 	}
 
+	var domainRepo DomainRepository
+	if cfg.DomainLookups && roleEnabled(cfg.AppRole, "worker") {
+		domainRepo, _ = repo.(DomainRepository)
+	}
+
 	var queue JobQueue
 	if roleEnabled(cfg.AppRole, "scheduler") || roleEnabled(cfg.AppRole, "worker") {
 		queue, err = NewConfiguredQueueWithTopologyLossHandler(cfg, queueTopologyLossHandler(service, logger))
@@ -276,6 +281,9 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	}
 	if dailyCopies != nil {
 		wg.Go(func() { dailyCopies.Run(ctx) })
+	}
+	if domainRepo != nil {
+		wg.Go(func() { RunDomainWatch(ctx, domainRepo, NewDomainRegistries(cfg, policy), logger) })
 	}
 	if retentionRepo != nil {
 		wg.Add(1)

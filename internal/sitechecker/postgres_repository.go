@@ -52,6 +52,7 @@ func (r *PostgresMonitorRepository) Count(ctx context.Context) (int, error) {
 func (r *PostgresMonitorRepository) Create(ctx context.Context, input MonitorInput) (Monitor, error) {
 	ctx, cancel := r.operationContext(ctx)
 	defer cancel()
+	input.ExpectedText = cleanExpectedText(input.ExpectedText)
 	if err := validateMonitorInput(input, r.policy); err != nil {
 		return Monitor{}, err
 	}
@@ -81,13 +82,13 @@ func (r *PostgresMonitorRepository) Create(ctx context.Context, input MonitorInp
 		)
 		INSERT INTO monitors (
 			id, url, interval_seconds, timeout_seconds, expected_status,
-			status, enabled, client_language, next_check_at, created_at, updated_at
+			status, enabled, client_language, expected_text, slow_after_ms, next_check_at, created_at, updated_at
 		)
-		SELECT $1, $2, $3, $4, $5, $6, $7, $8, db_clock.now, db_clock.now, db_clock.now
+		SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, db_clock.now, db_clock.now, db_clock.now
 		FROM db_clock
 		RETURNING `+monitorColumns+`
 	`, monitor.ID, monitor.URL, monitor.IntervalSeconds, monitor.TimeoutSeconds, monitor.ExpectedStatus,
-		monitor.Status, monitor.Enabled, input.ClientLanguage)
+		monitor.Status, monitor.Enabled, input.ClientLanguage, input.ExpectedText, input.slowAfterMS())
 
 	created, err := scanMonitor(row)
 	if isUniqueViolation(err) {
@@ -155,33 +156,8 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 		return Monitor{}, err
 	}
 
-	updated := current
-	if patch.URL != nil {
-		updated.URL = *patch.URL
-	}
-	if patch.IntervalSeconds != nil {
-		updated.IntervalSeconds = *patch.IntervalSeconds
-	}
-	if patch.TimeoutSeconds != nil {
-		updated.TimeoutSeconds = *patch.TimeoutSeconds
-	}
-	if patch.ExpectedStatus != nil {
-		updated.ExpectedStatus = *patch.ExpectedStatus
-	}
-	if patch.Enabled != nil {
-		updated.Enabled = *patch.Enabled
-	}
-	if patch.ClientLanguage != nil {
-		updated.ClientLanguage = *patch.ClientLanguage
-	}
-	if err := validateMonitorInput(MonitorInput{
-		URL:             updated.URL,
-		IntervalSeconds: updated.IntervalSeconds,
-		TimeoutSeconds:  updated.TimeoutSeconds,
-		ExpectedStatus:  updated.ExpectedStatus,
-		Enabled:         &updated.Enabled,
-		ClientLanguage:  updated.ClientLanguage,
-	}, r.policy); err != nil {
+	updated, checkSemanticsChanged, err := patch.apply(current, r.policy)
+	if err != nil {
 		return Monitor{}, err
 	}
 
@@ -189,9 +165,6 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 	if err != nil {
 		return Monitor{}, err
 	}
-	checkSemanticsChanged := updated.URL != current.URL ||
-		updated.TimeoutSeconds != current.TimeoutSeconds ||
-		updated.ExpectedStatus != current.ExpectedStatus
 	intervalChanged := updated.IntervalSeconds != current.IntervalSeconds
 	enabledChanged := updated.Enabled != current.Enabled
 	updated.UpdatedAt = now
@@ -220,6 +193,20 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 			next_check_at = $8,
 			updated_at = $9,
 			client_language = $11,
+			expected_text = $12,
+			slow_after_ms = $13,
+			slow_since = $14,
+			certificate_issued_at = CASE WHEN $15 THEN NULL ELSE certificate_issued_at END,
+			certificate_expires_at = CASE WHEN $15 THEN NULL ELSE certificate_expires_at END,
+			domain = CASE WHEN $15 THEN '' ELSE domain END,
+			domain_expires_at = CASE WHEN $15 THEN NULL ELSE domain_expires_at END,
+			domain_checked_at = CASE WHEN $15 THEN NULL ELSE domain_checked_at END,
+			domain_lookup_at = CASE WHEN $15 THEN $9 ELSE domain_lookup_at END,
+			sent_warnings = CASE
+				WHEN $15 THEN '{}'::jsonb
+				WHEN slow_since IS NOT NULL AND $14::timestamptz IS NULL THEN sent_warnings - 'slow_since'
+				ELSE sent_warnings
+			END,
 			last_status_code = CASE WHEN $10 THEN NULL ELSE last_status_code END,
 			last_latency_ms = CASE WHEN $10 THEN NULL ELSE last_latency_ms END,
 			last_checked_at = CASE WHEN $10 THEN NULL ELSE last_checked_at END,
@@ -227,7 +214,8 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 		WHERE id = $1
 		RETURNING `+monitorColumns+`
 	`, id, updated.URL, updated.IntervalSeconds, updated.TimeoutSeconds, updated.ExpectedStatus,
-		updated.Status, updated.Enabled, updated.NextCheckAt, updated.UpdatedAt, checkSemanticsChanged, updated.ClientLanguage)
+		updated.Status, updated.Enabled, updated.NextCheckAt, updated.UpdatedAt, checkSemanticsChanged, updated.ClientLanguage,
+		updated.ExpectedText, updated.SlowAfterMS, nullableTime(updated.SlowSince), updated.URL != current.URL)
 
 	monitor, err := scanMonitor(row)
 	if isUniqueViolation(err) {
@@ -904,6 +892,8 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 			last_latency_ms = $3,
 			last_checked_at = $5::timestamptz,
 			last_error = $4,
+			certificate_issued_at = CASE WHEN $7 THEN $8::timestamptz ELSE certificate_issued_at END,
+			certificate_expires_at = CASE WHEN $7 THEN $9::timestamptz ELSE certificate_expires_at END,
 			next_check_at = CASE
 				WHEN $6 = 'scheduled' THEN $5::timestamptz + (interval_seconds * interval '1 second')
 				ELSE next_check_at
@@ -911,7 +901,8 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 			updated_at = $5::timestamptz
 		WHERE id = $1
 		RETURNING `+monitorColumns+`
-	`, record.MonitorID, record.StatusCode, record.LatencyMS, record.Error, updatedAt, kind))
+	`, record.MonitorID, record.StatusCode, record.LatencyMS, record.Error, updatedAt, kind,
+		record.StatusCode != 0, nullableTime(record.Certificate.IssuedAt), nullableTime(record.Certificate.ExpiresAt)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Monitor{}, ErrMonitorNotFound
 	}
@@ -920,6 +911,9 @@ func (r *PostgresMonitorRepository) AddCheck(ctx context.Context, record CheckRe
 	}
 
 	if err := upsertIncidentAndAlert(ctx, tx, record, monitor, alertPolicy, updatedAt); err != nil {
+		return Monitor{}, err
+	}
+	if monitor, err = watchSite(ctx, tx, monitor, record, alertPolicy, updatedAt); err != nil {
 		return Monitor{}, err
 	}
 
@@ -1139,7 +1133,7 @@ func (r *PostgresMonitorRepository) ClaimAlerts(ctx context.Context, limit int, 
 			updated_at = $2::timestamptz
 		FROM candidates
 		WHERE outbox.id = candidates.id
-		RETURNING outbox.id, outbox.idempotency_key, outbox.incident_id,
+		RETURNING outbox.id, outbox.idempotency_key, COALESCE(outbox.incident_id, ''),
 			outbox.monitor_id, outbox.channel, outbox.payload, outbox.attempt_count, outbox.lease_token
 	`, limit, now, leaseToken, lockedUntil, maxAttempts, held)
 	if err != nil {
@@ -1383,7 +1377,9 @@ func scanCheckJobs(rows pgx.Rows) ([]CheckJobRecord, error) {
 // monitorColumns are what scanMonitor reads.
 const monitorColumns = `id, url, interval_seconds, timeout_seconds, expected_status,
 			status, enabled, next_check_at, created_at, updated_at,
-			last_status_code, last_latency_ms, last_checked_at, last_error, client_language`
+			last_status_code, last_latency_ms, last_checked_at, last_error, client_language,
+			expected_text, slow_after_ms, slow_since, certificate_issued_at, certificate_expires_at,
+			domain, domain_expires_at, domain_checked_at`
 
 func scanMonitor(row pgxScanner) (Monitor, error) {
 	var (
@@ -1392,6 +1388,8 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		latencyMS  sql.NullInt64
 		checkedAt  sql.NullTime
 		lastError  string
+
+		slowSince, issuedAt, expiresAt, domainExpiresAt, domainCheckedAt sql.NullTime
 	)
 	err := row.Scan(
 		&monitor.ID,
@@ -1409,6 +1407,14 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		&checkedAt,
 		&lastError,
 		&monitor.ClientLanguage,
+		&monitor.ExpectedText,
+		&monitor.SlowAfterMS,
+		&slowSince,
+		&issuedAt,
+		&expiresAt,
+		&monitor.Domain,
+		&domainExpiresAt,
+		&domainCheckedAt,
 	)
 	if err != nil {
 		return Monitor{}, err
@@ -1423,7 +1429,17 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		monitor.LastCheckedAt = checkedAt.Time
 	}
 	monitor.LastError = lastError
+	monitor.SlowSince = slowSince.Time
+	monitor.CertificateIssuedAt, monitor.CertificateExpiresAt = issuedAt.Time, expiresAt.Time
+	monitor.DomainExpiresAt, monitor.DomainCheckedAt = domainExpiresAt.Time, domainCheckedAt.Time
 	return monitor, nil
+}
+
+func nullableTime(moment time.Time) *time.Time {
+	if moment.IsZero() {
+		return nil
+	}
+	return &moment
 }
 
 func scanMonitors(rows pgx.Rows) ([]Monitor, error) {
@@ -1628,7 +1644,7 @@ func enqueueAlert(ctx context.Context, tx pgx.Tx, alertPolicy AlertPolicy, paylo
 				id, idempotency_key, incident_id, monitor_id, event_type, channel, payload,
 				status, available_at, created_at, updated_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, 'pending', $8::timestamptz, $8::timestamptz, $8::timestamptz)
+			VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7::jsonb, 'pending', $8::timestamptz, $8::timestamptz, $8::timestamptz)
 			ON CONFLICT (idempotency_key) DO NOTHING
 		`, newID("alert"), key, payload.IncidentID, payload.MonitorID, payload.EventType, channel, payloadJSON, now)
 		if err != nil {

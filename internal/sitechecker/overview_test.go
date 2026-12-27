@@ -110,6 +110,15 @@ func assertOverviewRepository(t *testing.T, ctx context.Context, repo overviewTe
 // addTestCheck moves one check through the same job states as a real one.
 func addTestCheck(t *testing.T, ctx context.Context, repo MonitorRepository, monitor Monitor, success bool, latency int64, policy AlertPolicy) {
 	t.Helper()
+	record := CheckRecord{StatusCode: 200, LatencyMS: latency, Success: success}
+	if !success {
+		record.StatusCode, record.Error = 503, "unexpected status 503"
+	}
+	addTestRecord(t, ctx, repo, monitor, record, policy)
+}
+
+func addTestRecord(t *testing.T, ctx context.Context, repo MonitorRepository, monitor Monitor, record CheckRecord, policy AlertPolicy) {
+	t.Helper()
 	job, _, err := repo.CreateManualJob(ctx, monitor.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -131,10 +140,7 @@ func addTestCheck(t *testing.T, ctx context.Context, repo MonitorRepository, mon
 	for last := time.Now().UnixMicro(); time.Now().UnixMicro() == last; {
 		time.Sleep(time.Millisecond)
 	}
-	record := CheckRecord{ID: newID("check"), JobID: job.ID, MonitorID: monitor.ID, StatusCode: 200, LatencyMS: latency, Success: success, CheckedAt: time.Now().UTC()}
-	if !success {
-		record.StatusCode, record.Error = 503, "unexpected status 503"
-	}
+	record.ID, record.JobID, record.MonitorID, record.CheckedAt = newID("check"), job.ID, monitor.ID, time.Now().UTC()
 	if _, err := repo.AddCheck(ctx, record, lease, policy); err != nil {
 		t.Fatal(err)
 	}
