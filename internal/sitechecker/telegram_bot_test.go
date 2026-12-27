@@ -3,6 +3,7 @@ package sitechecker
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -78,8 +79,21 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var message telegramMessage
 		_ = json.NewDecoder(r.Body).Decode(&message)
 		f.note(&f.sent, message.Text)
+	case "answerCallbackQuery":
+		var answer struct {
+			Text string `json:"text"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&answer)
+		f.note(&f.calls, strings.TrimSpace(method+" "+answer.Text))
+	case "editMessageReplyMarkup":
+		var edit struct {
+			MessageID   int64           `json:"message_id"`
+			ReplyMarkup json.RawMessage `json:"reply_markup"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&edit)
+		f.note(&f.calls, fmt.Sprintf("edit %d %s", edit.MessageID, edit.ReplyMarkup))
 	default:
-		if strings.HasPrefix(method, "set") || strings.HasPrefix(method, "answer") {
+		if strings.HasPrefix(method, "set") {
 			f.note(&f.calls, method)
 		}
 	}
@@ -259,6 +273,54 @@ func TestTelegramBotAnswersWhatWasAsked(t *testing.T) {
 			t.Errorf("answer to %s = %q, want %q in it", test.updates, last, test.want)
 		}
 		fake.mu.Unlock()
+	}
+}
+
+func TestTelegramBotTakesOutages(t *testing.T) {
+	fake := newFakeTelegram()
+	fake.updates <- "[]"
+	_, channels := startTestBot(t, fake)
+	fake.wait(t, 4)
+	sender := channels[alertChannelTelegram].(*TelegramSender)
+	repo := sender.monitors.repo.(*InMemoryMonitorRepository)
+	policy := AlertPolicy{Enabled: true, Channels: []string{alertChannelTelegram}, FailureThreshold: 1, Cooldown: time.Hour}
+	for _, address := range []string{"http://1.1.1.1/a", "http://1.1.1.1/b"} {
+		monitor, err := repo.Create(t.Context(), MonitorInput{URL: address, IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		addTestCheck(t, t.Context(), repo, monitor, false, 20, policy)
+	}
+	tap := func(update, date int64, chat string) string {
+		return fmt.Sprintf(`[{"update_id":%d,"callback_query":{"id":"9","data":"take","from":{"first_name":"Igor <b>"},"message":{"message_id":77,"date":%d,%s,
+			"reply_markup":{"inline_keyboard":[[{"text":"I am on it","callback_data":"take"}],[{"text":"Open","url":"https://example.com"}]]}}}}]`, update, date, chat)
+	}
+	const edited = `edit 77 {"inline_keyboard":[[{"text":"Open","url":"https://example.com"}]]}`
+	now := time.Now().Unix()
+
+	// An old message is about an outage that ended, not about the new ones.
+	fake.updates <- tap(1, now-3600, fromOurs)
+	fake.wait(t, 2)
+	fake.updates <- tap(2, now+1, `"chat":{"id":42,"type":"supergroup"}`)
+	fake.wait(t, 3)
+	fake.updates <- tap(3, now+1, fromOurs)
+	fake.wait(t, 2)
+	fake.updates <- tap(4, now+1, fromStranger)
+	fake.updates <- `[{"update_id":5,"callback_query":{"id":"9","data":"status","message":{` + fromOurs + `}}}]`
+	fake.wait(t, 2)
+
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	want := []string{edited, "answerCallbackQuery Nothing to do: this is over already.", edited, "answerCallbackQuery",
+		edited, "answerCallbackQuery Igor <b> is on it already.", "answerCallbackQuery"}
+	if got := fake.calls[4:]; !slices.Equal(got, want) {
+		t.Errorf("calls = %q\nwant    %q", got, want)
+	}
+	if want := "👍 <b>Igor &lt;b&gt; is on it</b>\nNo more messages until the sites are back."; fake.sent[0] != want {
+		t.Errorf("message = %q, want %q", fake.sent[0], want)
+	}
+	if !sender.listens.Load() {
+		t.Error("the bot answers, but the messages would have no button")
 	}
 }
 

@@ -18,7 +18,7 @@ To update, download the new file and start it. If the old version is still open,
 
 The program is not signed yet, so Windows may show "Windows protected your PC". Press **More info**, then **Run anyway**. The checksum of the file is on the release page.
 
-- Sites are checked while the window is open and the computer is awake. For round-the-clock checks, use the server version below.
+- Sites are checked while the window is open and the computer is awake. The panel shows the hours when nobody looked, and so does the client report. If you like, Site Checker keeps the computer awake while it is plugged in. For round-the-clock checks, use the server version below.
 - When the computer itself has no internet, the panel says so, and no site counts as down. To find out, the program tries to connect to Cloudflare, Google, and Microsoft when a site does not answer.
 - Sites, settings, and 31 days of history are in `%AppData%\Site Checker`. Copy this folder to move them to another computer. It contains the token of your Telegram bot, so do not share it.
 - The panel is open only to this computer, so it needs no password.
@@ -29,10 +29,10 @@ To build it yourself: `GOOS=windows go build -o site-checker.exe ./cmd/site-chec
 
 Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
 
-- **Sites.** The most urgent thing comes first: which site is down, since when, and whether anyone got a message. Add many addresses at once, check, pause, and undo.
+- **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, a slow answer, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
 - **One site.** The last 60 checks, 30 days of history, incidents, what an error usually means in plain words, settings, and a ready note for the client.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
-- **Report.** A client report for a week or a month with an editable summary. Save it as a PDF or copy it as a message.
+- **Report.** A client report for a week or a month with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
 
 The panel makes no requests to other hosts, runs under a strict Content Security Policy, works on a phone, and is built for keyboards and screen readers. It talks to the same API as every other client. The API key is exchanged for an `HttpOnly`, `SameSite=Strict` session cookie and is not stored in the browser. Sessions are stateless and signed with a key derived from `API_KEY`, so they work across API replicas. Signing out removes the cookie from that browser; changing `API_KEY` ends every session.
 
@@ -48,6 +48,13 @@ Site Checker writes to a Telegram chat when a site goes down and when it is back
 > 🟢 **kvitka-shop.example is back up**
 > It was down for 44 minutes, since 03:12.
 
+Press **I am on it** under a message, and the reminders stop until the site is back. In a group everybody sees who took it.
+
+If a whole server stops, you get one message about all its sites, not one for each of them:
+
+> 🔴 **5 sites are down**
+> No answer since 02:05. They stopped within a minute of each other, which usually means one server.
+
 Send `/status` to the bot at any time to see how all your sites are doing. The bot answers only in the connected chat.
 
 Open **Incidents → Connect messages** in the panel. It explains how to create a bot, finds the chat ID, and shows the lines for `.env`:
@@ -60,14 +67,15 @@ COMPOSE_PROFILES=alerts
 
 Restart with `docker compose up --build -d`, then press **Send a test message**.
 
-- A message goes out after `ALERT_FAILURE_THRESHOLD` failures in a row and repeats at most once per `ALERT_COOLDOWN` while the site is down.
+- A message goes out after `ALERT_FAILURE_THRESHOLD` failures in a row. The first reminder comes `ALERT_COOLDOWN` later, and each next pause is twice as long: an outage of eight hours makes six messages, not forty-eight.
+- A message in Telegram waits for up to 75 seconds if other sites are failing at the same moment. A message about a single site never waits. The webhook gets each site by itself and at once.
 - The recovery message goes out only if there was a message about the outage, so a short glitch stays silent. Pausing a site also closes its incident silently.
 - Messages about one outage arrive in order. If Telegram does not answer, they wait and retry.
 - If a message cannot be delivered, for example because the bot is blocked, the panel says so and explains what to do.
 - Telegram shows the times in the reader's own time zone. Set `PANEL_URL` to add a button that opens the panel.
 - A new bot gets the picture, the description, and the menu of Site Checker. Whatever you have set in @BotFather stays.
 - If a group does not allow pictures, the message arrives as text.
-- Use a bot of its own for Site Checker. If another program reads the messages of the same bot, alerts still arrive, but `/status` does not work.
+- Use a bot of its own for Site Checker. If another program reads the messages of the same bot, alerts still arrive, but `/status` and the buttons do not work.
 
 `ALERT_WEBHOOK_URL` works instead of Telegram or together with it. It receives JSON with `event_type` `incident.failure` or `incident.recovery`, and with `test` for a test message.
 
@@ -174,6 +182,8 @@ GET    /api/v1/monitors/{id}/checks
 POST   /api/v1/monitors/{id}/check
 GET    /api/v1/monitors/{id}/stats
 GET    /api/v1/incidents
+POST   /api/v1/incidents/{id}/acknowledgement
+DELETE /api/v1/incidents/{id}/acknowledgement
 GET    /api/v1/monitors/{id}/incidents
 GET    /api/v1/overview
 GET    /api/v1/report
@@ -476,7 +486,7 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `ALERT_WEBHOOK_URL` | empty | Webhook URL that receives alerts as JSON. Requires PostgreSQL or file storage. `APP_ROLE=alert-dispatcher` needs this setting, Telegram, or both. The `api` role uses the channels to show whether messages are connected and to send a test. |
 | `PANEL_URL` | empty | Public address of the panel, such as `https://status.example.com`, for links in Telegram messages. |
 | `ALERT_FAILURE_THRESHOLD` | `3` | Consecutive incident failures before creating an outbox event. |
-| `ALERT_COOLDOWN` | `10m` | Database-enforced minimum time between alert events for one incident. |
+| `ALERT_COOLDOWN` | `10m` | Pause before the first reminder about one incident, enforced in the database. Each next pause is twice as long, up to 24 hours. |
 | `ALERT_DISPATCH_INTERVAL` | `1s` | Poll interval when no immediately available outbox batch remains. |
 | `ALERT_DISPATCH_BATCH_SIZE` | `50` | Maximum outbox events claimed and delivered concurrently per batch. |
 | `ALERT_LEASE_TIMEOUT` | `1m` | Reclaims abandoned alert events. Must be at least `ALERT_DELIVERY_TIMEOUT + 2 * DATABASE_OPERATION_TIMEOUT + 5s`, covering claim completion, HTTP delivery, database finalization, and scheduling slack. The default minimum is `40s`. Delivery remains at-least-once; receivers must deduplicate the stable `Idempotency-Key`. |

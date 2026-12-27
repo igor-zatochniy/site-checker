@@ -108,6 +108,16 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 			path: filepath.Join(cfg.DataDir, settingsFileName), cfg: cfg, client: alertClient, apply: applyAlertSettings,
 		})
 	}
+	var absences *AbsenceLog
+	var keepAwake *KeepAwake
+	if repo, ok := repo.(*FileMonitorRepository); ok && cfg.Desktop {
+		absences = OpenAbsenceLog(filepath.Join(cfg.DataDir, absenceFileName), repo.Watching(), repo.AbsencesFromChecks, time.Now(), logger)
+		service.WatchAbsences(absences)
+		if power := newComputerPower(); power != nil {
+			keepAwake = NewKeepAwake(filepath.Join(cfg.DataDir, settingsFileName), power, repo.Watching, logger)
+			api.SetKeepAwake(keepAwake)
+		}
+	}
 	var retentionRepo RetentionRepository
 	if cfg.RetentionEnabled {
 		var ok bool
@@ -209,6 +219,12 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 			defer wg.Done()
 			telegramBot.Run(ctx)
 		}()
+	}
+	if repo, ok := repo.(*FileMonitorRepository); ok && absences != nil {
+		wg.Go(func() { absences.Run(ctx, repo.Watching, service.Offline) })
+	}
+	if keepAwake != nil {
+		wg.Go(func() { keepAwake.Run(ctx) })
 	}
 	if retentionRepo != nil {
 		wg.Add(1)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image/png"
 	"io"
 	"mime/multipart"
@@ -20,7 +21,14 @@ const testTelegramToken = "123456789:AAE-test-token-for-unit-tests"
 
 type deliverFunc func(event AlertOutboxEvent) error
 
-func (f deliverFunc) Send(_ context.Context, event AlertOutboxEvent) error { return f(event) }
+func (f deliverFunc) Send(_ context.Context, events ...AlertOutboxEvent) error {
+	for _, event := range events {
+		if err := f(event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func newTestTelegramSender(t *testing.T, handler http.HandlerFunc) *TelegramSender {
 	t.Helper()
@@ -218,9 +226,90 @@ func TestTelegramAlertCard(t *testing.T) {
 			buttons: []telegramButton{site},
 		}},
 	} {
-		if got := telegramAlertCard(test.payload, test.panelURL); !reflect.DeepEqual(got, test.want) {
+		if got := telegramAlertCard([]AlertPayload{test.payload}, test.panelURL, false); !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, test.want)
 		}
+	}
+}
+
+func TestTelegramGroupCard(t *testing.T) {
+	start := time.Date(2026, time.December, 25, 2, 5, 0, 0, time.UTC)
+	const since = `<tg-time unix="1798164300" format="t">02:05 UTC</tg-time>`
+	event := func(name string, offset time.Duration, change func(*AlertPayload)) AlertPayload {
+		payload := AlertPayload{
+			EventType: alertEventIncidentFailure, URL: "https://" + name + ".example/", Error: "context deadline exceeded",
+			ConsecutiveFailures: 3, AlertNumber: 1, StartedAt: start.Add(offset), CheckedAt: start.Add(offset + 2*time.Minute),
+		}
+		if change != nil {
+			change(&payload)
+		}
+		return payload
+	}
+	back := func(down time.Duration) func(*AlertPayload) {
+		return func(payload *AlertPayload) {
+			payload.EventType, payload.ResolvedAt = alertEventIncidentRecovery, payload.StartedAt.Add(down)
+		}
+	}
+	reminder := func(payload *AlertPayload) { payload.AlertNumber = 3 }
+	busy := func(payload *AlertPayload) { payload.StatusCode = 503 }
+
+	for name, test := range map[string]struct {
+		events []AlertPayload
+		banner telegramBanner
+		text   string
+	}{
+		"one server": {[]AlertPayload{event("shop", 30*time.Second, nil), event("cafe", 0, nil)}, telegramBannerDown,
+			"🔴 <b>2 sites are down</b>\nNo answer since " + since + ". They stopped within a minute of each other, which usually means one server.\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
+		"different reasons": {[]AlertPayload{event("shop", 4*time.Minute, busy), event("cafe", 0, nil)}, telegramBannerDown,
+			"🔴 <b>2 sites are down</b>\nThe first one since " + since + ".\n\n<blockquote>cafe.example: no answer\nshop.example: status 503</blockquote>"},
+		"reminder": {[]AlertPayload{event("shop", 0, reminder), event("cafe", 0, reminder)}, telegramBannerStillDown,
+			"🔴 <b>2 sites are still down</b>\nNo answer since " + since + ".\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
+		"back together": {[]AlertPayload{event("shop", 0, back(44*time.Minute)), event("cafe", 0, back(44*time.Minute))}, telegramBannerUp,
+			"🟢 <b>2 sites are back up</b>\nThey were down for 44 minutes, since " + since + ".\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
+		"back one by one": {[]AlertPayload{event("shop", 0, back(45*time.Minute)), event("cafe", 0, back(44*time.Minute))}, telegramBannerUp,
+			"🟢 <b>2 sites are back up</b>\nThe longest outage took 45 minutes, since " + since + ".\n\n<blockquote>cafe.example: 44 minutes\nshop.example: 45 minutes</blockquote>"},
+	} {
+		card := telegramAlertCard(test.events, "", true)
+		if card.text != test.text || card.banner != test.banner || card.count != 2 {
+			t.Errorf("%s:\n got %s %d %s\nwant %s 2 %s", name, card.banner, card.count, card.text, test.banner, test.text)
+		}
+		if hasAction := card.action != nil; hasAction == (test.banner == telegramBannerUp) || len(card.buttons) != 1 {
+			t.Errorf("%s: buttons = %+v, %+v", name, card.action, card.buttons)
+		}
+	}
+
+	var many []AlertPayload
+	for index := range 200 {
+		many = append(many, event(fmt.Sprintf("a-rather-long-name-of-a-site-%03d", index), 0, nil))
+	}
+	card := telegramAlertCard(many, "", true)
+	if length := telegramLength(card.text); length > 1024 || !strings.Contains(card.text, "<blockquote expandable>") || !strings.Contains(card.text, "\nand 1") {
+		t.Errorf("a long list takes %d characters: %s", length, card.text)
+	}
+}
+
+func TestTelegramSenderTellsAboutTheNextReminder(t *testing.T) {
+	var message telegramMessage
+	sender := newTestTelegramSender(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+			t.Error(err)
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
+	})
+	_, handler := newPanelTestServer(t, "")
+	handler.service.SetAlertPolicy(AlertPolicy{Enabled: true, FailureThreshold: 3, Cooldown: 10 * time.Minute})
+	sender.monitors = handler.service
+	sender.listens.Store(true)
+	if err := sender.Send(t.Context(), AlertOutboxEvent{AttemptCount: 2, Payload: AlertPayload{
+		EventType: alertEventIncidentFailure, URL: "https://shop.example/", StatusCode: 503, ConsecutiveFailures: 31, AlertNumber: 3,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(message.Text, "is still down") || !strings.HasSuffix(message.Text, "\nThe next reminder comes in 40 minutes.") {
+		t.Fatalf("text = %q", message.Text)
+	}
+	if rows := message.ReplyMarkup.Rows; len(rows) != 2 || rows[0][0] != telegramTakeButton || rows[1][0].Text != "See what happened" || rows[1][0].Style != "" {
+		t.Fatalf("buttons = %+v", rows)
 	}
 }
 

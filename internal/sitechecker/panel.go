@@ -38,6 +38,8 @@ type PanelSettings struct {
 	Version string        `json:"version"`
 	Alerts  PanelAlerts   `json:"alerts"`
 	Contact *PanelContact `json:"contact,omitempty"`
+	// KeepAwake is set if the program can keep this computer from sleeping.
+	KeepAwake *bool `json:"keep_awake,omitempty"`
 }
 
 type PanelAlerts struct {
@@ -74,9 +76,13 @@ func NewPanelSettings(cfg Config, version string) PanelSettings {
 
 func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	settings := h.panel.Load()
-	if settings == nil {
-		settings = &PanelSettings{}
+	settings := PanelSettings{}
+	if current := h.panel.Load(); current != nil {
+		settings = *current
+	}
+	if h.keepAwake != nil {
+		enabled := h.keepAwake.Enabled()
+		settings.KeepAwake = &enabled
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

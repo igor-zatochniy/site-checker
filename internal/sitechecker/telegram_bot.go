@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ const (
 	telegramCommandStatus  = "status"
 	telegramCommandHelp    = "help"
 	telegramCommandUnknown = "unknown"
+	telegramCommandTake    = "take"
 
 	telegramDescription      = "Site Checker looks after your sites around the clock. It writes here when a site goes down and when it is back.\n\n/status shows how your sites are doing right now."
 	telegramShortDescription = "Tells you when a site goes down and when it is back. Works with Site Checker."
@@ -40,7 +43,10 @@ var telegramCommands = []telegramCommand{
 	{Command: telegramCommandHelp, Description: "What this bot does"},
 }
 
-var telegramSitesButton = telegramButton{Text: "Show my sites", CallbackData: telegramCommandStatus, Style: telegramStyleMain}
+var (
+	telegramSitesButton = telegramButton{Text: "Show my sites", CallbackData: telegramCommandStatus, Style: telegramStyleMain}
+	telegramTakeButton  = telegramButton{Text: "I am on it", CallbackData: telegramCommandTake, Style: telegramStyleMain}
+)
 
 func telegramWelcomeCard() telegramCard {
 	return telegramCard{
@@ -119,6 +125,7 @@ func (b *TelegramBot) Run(ctx context.Context) {
 }
 
 func (b *TelegramBot) serve(ctx context.Context, sender *TelegramSender) {
+	defer sender.listens.Store(false)
 	chat := telegramConversation{sender: sender, logger: b.logger}
 	pause, conflicts, reachable := b.firstPause, 0, true
 	for ctx.Err() == nil {
@@ -131,6 +138,7 @@ func (b *TelegramBot) serve(ctx context.Context, sender *TelegramSender) {
 				b.logger.Info("Telegram bot answers again")
 			}
 			pause, conflicts, reachable = b.firstPause, 0, true
+			sender.listens.Store(true)
 			continue
 		}
 		var refused *AlertDeliveryError
@@ -171,23 +179,32 @@ type telegramUser struct {
 }
 
 type telegramIncoming struct {
+	ID   int64  `json:"message_id"`
+	Date int64  `json:"date"`
 	Text string `json:"text"`
 	Chat struct {
 		ID       int64  `json:"id"`
 		Type     string `json:"type"`
 		Username string `json:"username"`
 	} `json:"chat"`
+	Keyboard *telegramKeyboard `json:"reply_markup"`
+}
+
+// telegramTap is a press of a button under a message of the bot.
+type telegramTap struct {
+	ID   string `json:"id"`
+	Data string `json:"data"`
+	From struct {
+		FirstName string `json:"first_name"`
+	} `json:"from"`
+	Message *telegramIncoming `json:"message"`
 }
 
 type telegramUpdate struct {
 	ID          int64             `json:"update_id"`
 	Message     *telegramIncoming `json:"message"`
 	ChannelPost *telegramIncoming `json:"channel_post"`
-	Callback    *struct {
-		ID      string            `json:"id"`
-		Data    string            `json:"data"`
-		Message *telegramIncoming `json:"message"`
-	} `json:"callback_query"`
+	Callback    *telegramTap      `json:"callback_query"`
 }
 
 type telegramConversation struct {
@@ -246,9 +263,11 @@ func (c *telegramConversation) commandIn(ctx context.Context, update telegramUpd
 		if callback.Message == nil || !c.isOurs(callback.Message) {
 			return ""
 		}
-		// Without an answer the button keeps its loading mark. A late answer is
-		// refused, which changes nothing.
-		_ = c.sender.call(ctx, c.sender.token, "answerCallbackQuery", map[string]string{"callback_query_id": callback.ID}, nil)
+		if callback.Data == telegramCommandTake {
+			c.take(ctx, callback)
+			return ""
+		}
+		c.answerTap(ctx, callback, "")
 		if callback.Data == telegramCommandStatus {
 			return telegramCommandStatus
 		}
@@ -259,6 +278,74 @@ func (c *telegramConversation) commandIn(ctx context.Context, update telegramUpd
 		return ""
 	}
 	return telegramCommandOf(message.Text, c.bot.Username, message.Chat.Type == "private")
+}
+
+// answerTap stops the loading mark on the button and can show a short text
+// over the chat. Telegram refuses a late answer, which changes nothing.
+func (c *telegramConversation) answerTap(ctx context.Context, tap *telegramTap, text string) {
+	_ = c.sender.call(ctx, c.sender.token, "answerCallbackQuery", map[string]any{"callback_query_id": tap.ID, "text": text}, nil)
+}
+
+// take is the answer to "I am on it": no more reminders about the outages
+// that the message told about.
+func (c *telegramConversation) take(ctx context.Context, tap *telegramTap) {
+	repo, err := c.sender.monitors.acknowledgements()
+	var taken, earlier []Incident
+	person := ""
+	if tap.Message.Chat.Type != "private" {
+		person = tap.From.FirstName // a group wants to know who
+	}
+	sent := time.Unix(tap.Message.Date, 0)
+	if tap.Message.Date == 0 { // Telegram has no date for a very old message
+		sent = time.Now()
+	}
+	if err == nil {
+		taken, earlier, err = repo.AcknowledgeOutages(ctx, sent, person)
+	}
+	if err != nil {
+		c.logger.Warn("An outage was not acknowledged", "error", err)
+		c.answerTap(ctx, tap, "This was not saved. Try again in a minute.")
+		return
+	}
+	c.removeTakeButton(ctx, tap.Message)
+	switch {
+	case len(taken) > 0:
+		c.answerTap(ctx, tap, "")
+		if err := c.sender.show(ctx, telegramTakenCard(len(taken), person)); err != nil && ctx.Err() == nil {
+			c.logger.Warn("Telegram bot did not answer", "command", telegramCommandTake, "error", err)
+		}
+	case len(earlier) > 0:
+		c.answerTap(ctx, tap, cmp.Or(earlier[0].AcknowledgedBy, "Somebody")+" is on it already.")
+	default:
+		c.answerTap(ctx, tap, "Nothing to do: this is over already.")
+	}
+}
+
+func (c *telegramConversation) removeTakeButton(ctx context.Context, message *telegramIncoming) {
+	if message.Keyboard == nil {
+		return
+	}
+	rows := [][]telegramButton{}
+	for _, row := range message.Keyboard.Rows {
+		row = slices.DeleteFunc(row, func(button telegramButton) bool { return button.CallbackData == telegramCommandTake })
+		if len(row) > 0 {
+			rows = append(rows, row)
+		}
+	}
+	_ = c.sender.call(ctx, c.sender.token, "editMessageReplyMarkup", map[string]any{
+		"chat_id": c.sender.chatID, "message_id": message.ID, "reply_markup": telegramKeyboard{Rows: rows},
+	}, nil)
+}
+
+func telegramTakenCard(sites int, person string) telegramCard {
+	who, what := "You are on it", "the site is back"
+	if person != "" {
+		who = html.EscapeString(person) + " is on it"
+	}
+	if sites > 1 {
+		what = "the sites are back"
+	}
+	return telegramCard{text: fmt.Sprintf("👍 <b>%s</b>\nNo more messages until %s.", who, what), silent: true}
 }
 
 // isOurs keeps the sites private: anyone can find a bot by its name.

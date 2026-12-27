@@ -14,6 +14,7 @@ type MonitorService struct {
 	metrics     *Metrics
 	alertPolicy atomic.Pointer[AlertPolicy]
 	connection  *InternetConnection
+	absences    *AbsenceLog
 	logger      *slog.Logger
 }
 

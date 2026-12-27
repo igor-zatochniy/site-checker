@@ -130,6 +130,9 @@ type Incident struct {
 	LastError      string    `json:"last_error,omitempty"`
 	LastAlertedAt  time.Time `json:"last_alerted_at,omitempty"`
 	AlertCount     int       `json:"alert_count"`
+	// Somebody takes care of this incident, so reminders about it stop.
+	AcknowledgedAt time.Time `json:"acknowledged_at,omitzero"`
+	AcknowledgedBy string    `json:"acknowledged_by,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }

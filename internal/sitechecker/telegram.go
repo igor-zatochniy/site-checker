@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,9 @@ const (
 	maxTelegramResponseBytes    = 4 * 1024 * 1024
 	telegramSameDayTimeDistance = 12 * time.Hour
 	telegramChecksTimeout       = time.Second
+
+	telegramPictureSites = 8
+	telegramOpenLines    = 8
 )
 
 var (
@@ -133,6 +137,9 @@ type TelegramSender struct {
 	panelURL string
 	// Monitors gives the pictures their checks. Without it they show only words.
 	monitors *MonitorService
+	// Listens is true while the bot reads what people press. A button that
+	// nobody answers must not appear.
+	listens atomic.Bool
 }
 
 func NewTelegramSender(token, chatID, panelURL string, client *TelegramClient) *TelegramSender {
@@ -142,10 +149,29 @@ func NewTelegramSender(token, chatID, panelURL string, client *TelegramClient) *
 // telegramCard is one message: a picture in the colours of the panel, the
 // words, and buttons under them.
 type telegramCard struct {
-	banner  telegramBanner
-	checks  []CheckPoint
-	text    string
+	banner telegramBanner
+	// Count is how many sites the picture names, if there are several.
+	count  int
+	checks []CheckPoint
+	text   string
+	// Action has a row of its own above the other buttons.
+	action  *telegramButton
 	buttons []telegramButton
+	silent  bool
+}
+
+func (c telegramCard) keyboard() *telegramKeyboard {
+	var rows [][]telegramButton
+	if c.action != nil {
+		rows = append(rows, []telegramButton{*c.action})
+	}
+	if len(c.buttons) > 0 {
+		rows = append(rows, c.buttons)
+	}
+	if rows == nil {
+		return nil
+	}
+	return &telegramKeyboard{Rows: rows}
 }
 
 type telegramButton struct {
@@ -165,38 +191,59 @@ type telegramMessage struct {
 	ParseMode          string              `json:"parse_mode,omitempty"`
 	LinkPreviewOptions telegramLinkPreview `json:"link_preview_options"`
 	ReplyMarkup        *telegramKeyboard   `json:"reply_markup,omitempty"`
+	Silent             bool                `json:"disable_notification,omitempty"`
 }
 
 type telegramLinkPreview struct {
 	IsDisabled bool `json:"is_disabled"`
 }
 
-// Send draws the picture on the first try only. A retry means that something
-// went wrong, and then the words matter more.
-func (s *TelegramSender) Send(ctx context.Context, event AlertOutboxEvent) error {
-	card := telegramAlertCard(event.Payload, s.panelURL)
-	if event.AttemptCount > 1 {
+// Send makes one message of all the events. It draws the picture on the first
+// try only: a retry means that something went wrong, and then the words matter
+// more.
+func (s *TelegramSender) Send(ctx context.Context, events ...AlertOutboxEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	payloads := make([]AlertPayload, len(events))
+	monitorIDs := make([]string, 0, len(events))
+	retry := false
+	for index, event := range events {
+		payloads[index] = event.Payload
+		retry = retry || event.AttemptCount > 1
+		if event.MonitorID != "" {
+			monitorIDs = append(monitorIDs, event.MonitorID)
+		}
+	}
+	card := telegramAlertCard(payloads, s.panelURL, s.listens.Load())
+	if payloads[0].topic() == alertTopicReminder && s.monitors != nil {
+		card.text += nextReminder(payloads, *s.monitors.alertPolicy.Load())
+	}
+	if retry {
 		card.banner = ""
-	} else if event.MonitorID != "" {
-		card.checks = s.latestChecks(ctx, event.MonitorID)
+	} else {
+		card.checks = s.latestChecks(ctx, monitorIDs)
 	}
 	return s.show(ctx, card)
 }
 
 // latestChecks returns the checks for a picture, oldest first. A message
 // about an outage never waits long for them and never fails without them.
-func (s *TelegramSender) latestChecks(ctx context.Context, monitorID string) []CheckPoint {
+func (s *TelegramSender) latestChecks(ctx context.Context, monitorIDs []string) []CheckPoint {
 	if s.monitors == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, telegramChecksTimeout)
 	defer cancel()
-	records, _, err := s.monitors.ListChecks(ctx, monitorID, 0, telegramBarCount)
-	if err != nil {
-		return nil
+	var points []CheckPoint
+	for _, id := range monitorIDs[:min(len(monitorIDs), telegramPictureSites)] {
+		records, _, err := s.monitors.ListChecks(ctx, id, 0, telegramBarCount)
+		if err != nil {
+			break
+		}
+		points = append(points, checkPoints(records)...)
 	}
-	points := checkPoints(records)
-	slices.Reverse(points)
+	slices.SortStableFunc(points, func(a, b CheckPoint) int { return a.CheckedAt.Compare(b.CheckedAt) })
 	return points
 }
 
@@ -213,17 +260,20 @@ func (s *TelegramSender) show(ctx context.Context, card telegramCard) error {
 }
 
 func (s *TelegramSender) sendPicture(ctx context.Context, card telegramCard) error {
-	picture, err := card.banner.draw(card.checks)
+	picture, err := card.banner.draw(card.count, card.checks)
 	if err != nil {
 		return s.sendWords(ctx, card)
 	}
 	fields := map[string]string{"chat_id": s.chatID, "caption": card.text, "parse_mode": "HTML"}
-	if len(card.buttons) > 0 {
-		keyboard, err := json.Marshal(telegramKeyboard{Rows: [][]telegramButton{card.buttons}})
+	if card.silent {
+		fields["disable_notification"] = "true"
+	}
+	if keyboard := card.keyboard(); keyboard != nil {
+		encoded, err := json.Marshal(keyboard)
 		if err != nil {
 			return fmt.Errorf("encode Telegram buttons: %w", err)
 		}
-		fields["reply_markup"] = string(keyboard)
+		fields["reply_markup"] = string(encoded)
 	}
 	return s.upload(ctx, s.token, "sendPhoto", fields, telegramFile{field: "photo", name: "site-checker.png", content: picture})
 }
@@ -234,9 +284,8 @@ func (s *TelegramSender) sendWords(ctx context.Context, card telegramCard) error
 		Text:               card.text,
 		ParseMode:          "HTML",
 		LinkPreviewOptions: telegramLinkPreview{IsDisabled: true},
-	}
-	if len(card.buttons) > 0 {
-		message.ReplyMarkup = &telegramKeyboard{Rows: [][]telegramButton{card.buttons}}
+		ReplyMarkup:        card.keyboard(),
+		Silent:             card.silent,
 	}
 	err := s.call(ctx, s.token, "sendMessage", message, nil)
 	var refused *AlertDeliveryError
@@ -307,24 +356,45 @@ func telegramErrorReason(answer telegramResponse) string {
 const telegramStyleMain = "primary"
 
 // telegramAlertCard writes the message a person reads on a phone, often at
-// night: what happened first, then since when and why.
-func telegramAlertCard(payload AlertPayload, panelURL string) telegramCard {
+// night: what happened first, then since when and why. All events are about
+// the same thing. Listens tells that the bot answers its buttons.
+func telegramAlertCard(events []AlertPayload, panelURL string, listens bool) telegramCard {
+	if events[0].EventType == alertEventTest {
+		return telegramWelcomeCard()
+	}
+	var card telegramCard
+	if len(events) == 1 {
+		card = telegramSiteCard(events[0], panelURL)
+	} else {
+		card = telegramGroupCard(events)
+		if listens {
+			card.buttons = append(card.buttons, telegramButton{Text: telegramSitesButton.Text, CallbackData: telegramCommandStatus})
+		}
+		if panelURL != "" {
+			card.addLink("Open the panel", panelURL)
+		}
+	}
+	if listens && events[0].topic() != alertTopicRecovery {
+		card.action = &telegramTakeButton
+	} else if len(card.buttons) > 0 {
+		card.buttons[0].Style = telegramStyleMain
+	}
+	return card
+}
+
+func telegramSiteCard(payload AlertPayload, panelURL string) telegramCard {
 	name := html.EscapeString(siteName(payload.URL))
 	var card telegramCard
-	link := ""
-	switch payload.EventType {
-	case alertEventTest:
-		return telegramWelcomeCard()
-	case alertEventIncidentRecovery:
+	link := "See what happened"
+	if payload.topic() == alertTopicRecovery {
 		link = "Show the history"
 		card.banner = telegramBannerUp
 		card.text = fmt.Sprintf("🟢 <b>%s is back up</b>\nIt was down for %s, since %s.",
 			name, spokenDuration(payload.ResolvedAt.Sub(payload.StartedAt)), telegramTime(payload.StartedAt, payload.ResolvedAt))
-	default:
-		link = "See what happened"
+	} else {
 		card.banner = telegramBannerDown
 		state := "is down"
-		if payload.AlertNumber > 1 {
+		if payload.topic() == alertTopicReminder {
 			card.banner, state = telegramBannerStillDown, "is still down"
 		}
 		card.text = fmt.Sprintf("🔴 <b>%s %s</b>\n%s since %s, %s.",
@@ -339,6 +409,101 @@ func telegramAlertCard(payload AlertPayload, panelURL string) telegramCard {
 	return card
 }
 
+// telegramGroupCard tells about several sites at once.
+func telegramGroupCard(events []AlertPayload) telegramCard {
+	events = slices.SortedFunc(slices.Values(events), func(a, b AlertPayload) int {
+		return cmp.Compare(siteName(a.URL), siteName(b.URL))
+	})
+	first, last := events[0].StartedAt, events[0].StartedAt
+	var now time.Time
+	var longest time.Duration
+	details := make([]string, len(events))
+	for index, event := range events {
+		if event.StartedAt.Before(first) {
+			first = event.StartedAt
+		}
+		if event.StartedAt.After(last) {
+			last = event.StartedAt
+		}
+		if event.topic() == alertTopicRecovery {
+			down := event.ResolvedAt.Sub(event.StartedAt)
+			longest, details[index] = max(longest, down), spokenDuration(down)
+			now = event.ResolvedAt
+		} else {
+			details[index] = failureReason(event.Error, event.StatusCode)
+			now = event.CheckedAt
+		}
+	}
+	same := !slices.ContainsFunc(details, func(detail string) bool { return detail != details[0] })
+	since := telegramTime(first, now)
+
+	card := telegramCard{count: len(events)}
+	if events[0].topic() == alertTopicRecovery {
+		card.banner = telegramBannerUp
+		card.text = fmt.Sprintf("🟢 <b>%d sites are back up</b>\n", len(events))
+		if same {
+			card.text += fmt.Sprintf("They were down for %s, since %s.", details[0], since)
+		} else {
+			card.text += fmt.Sprintf("The longest outage took %s, since %s.", spokenDuration(longest), since)
+		}
+	} else {
+		card.banner = telegramBannerDown
+		state := "are down"
+		if events[0].topic() == alertTopicReminder {
+			card.banner, state = telegramBannerStillDown, "are still down"
+		}
+		card.text = fmt.Sprintf("🔴 <b>%d sites %s</b>\n", len(events), state)
+		if same {
+			card.text += fmt.Sprintf("%s since %s.", details[0], since)
+		} else {
+			card.text += fmt.Sprintf("The first one since %s.", since)
+		}
+		if events[0].topic() == alertTopicOutage && last.Sub(first) <= alertGatherTime {
+			card.text += " They stopped within a minute of each other, which usually means one server."
+		}
+	}
+	lines := make([]string, len(events))
+	for index, event := range events {
+		lines[index] = html.EscapeString(shortSiteName(event.URL))
+		if !same {
+			lines[index] += ": " + lowerFirst(details[index])
+		}
+	}
+	card.text += "\n\n" + telegramList(lines, telegramStatusLength-telegramLength(card.text))
+	return card
+}
+
+// telegramList fits as many lines as the message has room for.
+func telegramList(lines []string, room int) string {
+	shown := 0
+	for ; shown < len(lines); shown++ {
+		if room -= telegramLength(lines[shown]) + 1; room < 0 {
+			break
+		}
+	}
+	tag := "<blockquote>"
+	if shown > telegramOpenLines {
+		tag = "<blockquote expandable>"
+	}
+	list := tag + strings.Join(lines[:shown], "\n") + "</blockquote>"
+	if more := len(lines) - shown; more > 0 {
+		list += fmt.Sprintf("\nand %d more", more)
+	}
+	return list
+}
+
+// nextReminder tells a person at night how long it stays quiet.
+func nextReminder(events []AlertPayload, policy AlertPolicy) string {
+	if policy.Cooldown == 0 {
+		return ""
+	}
+	sent := events[0].AlertNumber
+	for _, event := range events {
+		sent = min(sent, event.AlertNumber)
+	}
+	return fmt.Sprintf("\nThe next reminder comes in %s.", spokenDuration(policy.reminderPause(sent)))
+}
+
 // addLink makes a button. Telegram refuses buttons that lead into a private
 // network, so such an address becomes a link in the text.
 func (c *telegramCard) addLink(text, address string) {
@@ -346,11 +511,7 @@ func (c *telegramCard) addLink(text, address string) {
 		c.text += fmt.Sprintf("\n<a href=\"%s\">%s</a>", html.EscapeString(address), text)
 		return
 	}
-	button := telegramButton{Text: text, URL: address}
-	if len(c.buttons) == 0 {
-		button.Style = telegramStyleMain
-	}
-	c.buttons = append(c.buttons, button)
+	c.buttons = append(c.buttons, telegramButton{Text: text, URL: address})
 }
 
 func isPublicAddress(address string) bool {

@@ -11,7 +11,7 @@ import (
 func TestTelegramBannerShowsChecks(t *testing.T) {
 	checks := []CheckPoint{{Success: true, LatencyMS: 100}, {Success: true, LatencyMS: 400}, {Success: false}}
 	for banner, colors := range telegramBannerBars {
-		content, err := banner.draw(checks)
+		content, err := banner.draw(0, checks)
 		if err != nil {
 			t.Fatalf("%s: %v", banner, err)
 		}
@@ -43,13 +43,36 @@ func TestTelegramBannerShowsChecks(t *testing.T) {
 	}
 }
 
+func TestTelegramBannerNamesTheNumberOfSites(t *testing.T) {
+	for _, banner := range []telegramBanner{telegramBannerDown, telegramBannerStillDown, telegramBannerUp, telegramBannerAllUp} {
+		seen := make(map[string]int)
+		for count := range 12 {
+			content, err := banner.draw(count, nil)
+			if err != nil {
+				t.Fatalf("%s for %d sites: %v", banner, count, err)
+			}
+			seen[string(content)]++
+		}
+		if len(seen) != 9 || seen[string(must(banner.draw(0, nil)))] != 4 {
+			t.Errorf("%s has %d different pictures, want one for each number from 2 to 9 and one without a number", banner, len(seen))
+		}
+	}
+}
+
+func must(content []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return content
+}
+
 func TestTelegramBannerWithoutChecks(t *testing.T) {
 	for _, banner := range []telegramBanner{telegramBannerConnected, telegramBannerUp} {
-		if content, err := banner.draw(nil); err != nil || len(content) == 0 {
+		if content, err := banner.draw(0, nil); err != nil || len(content) == 0 {
 			t.Errorf("%s: %d bytes, error = %v", banner, len(content), err)
 		}
 	}
-	if _, err := telegramBanner("missing").draw(nil); err == nil {
+	if _, err := telegramBanner("missing").draw(0, nil); err == nil {
 		t.Error("a missing banner has no error")
 	}
 }

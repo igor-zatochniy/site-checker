@@ -18,7 +18,8 @@ const settingsFileName = "settings.json"
 var errInvalidTelegramSettings = errors.New("the bot token or the chat ID is malformed")
 
 type storedSettings struct {
-	Telegram *storedTelegram `json:"telegram,omitempty"`
+	Telegram  *storedTelegram `json:"telegram,omitempty"`
+	KeepAwake bool            `json:"keep_awake,omitempty"`
 }
 
 type storedTelegram struct {
@@ -42,21 +43,29 @@ func loadAlertSettings(cfg Config) (Config, error) {
 	if cfg.TelegramBotToken != "" {
 		return cfg, nil
 	}
-	content, err := os.ReadFile(filepath.Join(cfg.DataDir, settingsFileName))
-	if errors.Is(err, fs.ErrNotExist) {
-		return cfg, nil
-	}
+	settings, err := readSettings(filepath.Join(cfg.DataDir, settingsFileName))
 	if err != nil {
 		return cfg, err
-	}
-	var settings storedSettings
-	if err := json.Unmarshal(content, &settings); err != nil {
-		return cfg, fmt.Errorf("read %s: %w", settingsFileName, err)
 	}
 	if telegram := settings.Telegram; telegram != nil && validTelegramSettings(telegram.BotToken, telegram.ChatID) {
 		cfg.TelegramBotToken, cfg.TelegramChatID = telegram.BotToken, telegram.ChatID
 	}
 	return cfg, nil
+}
+
+func readSettings(path string) (storedSettings, error) {
+	var settings storedSettings
+	content, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return settings, nil
+	}
+	if err != nil {
+		return settings, err
+	}
+	if err := json.Unmarshal(content, &settings); err != nil {
+		return settings, fmt.Errorf("read %s: %w", settingsFileName, err)
+	}
+	return settings, nil
 }
 
 func validTelegramSettings(token, chatID string) bool {
@@ -75,27 +84,44 @@ func (s *AlertSettings) ConnectTelegram(ctx context.Context, token, chatID strin
 	if err := sender.Send(ctx, AlertOutboxEvent{Payload: AlertPayload{EventType: alertEventTest, CheckedAt: time.Now().UTC()}}); err != nil {
 		return err
 	}
-	return s.saveLocked(storedSettings{Telegram: &storedTelegram{BotToken: token, ChatID: chatID}})
+	return s.saveLocked(&storedTelegram{BotToken: token, ChatID: chatID})
 }
 
 func (s *AlertSettings) DisconnectTelegram() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.saveLocked(storedSettings{})
+	return s.saveLocked(nil)
 }
 
-func (s *AlertSettings) saveLocked(settings storedSettings) error {
+func (s *AlertSettings) saveLocked(telegram *storedTelegram) error {
+	if err := changeSettings(s.path, func(settings *storedSettings) { settings.Telegram = telegram }); err != nil {
+		return err
+	}
+	s.cfg.TelegramBotToken, s.cfg.TelegramChatID = "", ""
+	if telegram != nil {
+		s.cfg.TelegramBotToken, s.cfg.TelegramChatID = telegram.BotToken, telegram.ChatID
+	}
+	s.apply(s.cfg)
+	return nil
+}
+
+var settingsFile sync.Mutex
+
+// changeSettings keeps the settings that the change does not touch.
+func changeSettings(path string, change func(settings *storedSettings)) error {
+	settingsFile.Lock()
+	defer settingsFile.Unlock()
+	settings, err := readSettings(path)
+	if err != nil {
+		return err
+	}
+	change(&settings)
 	content, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := replaceFile(s.path, content); err != nil {
+	if err := replaceFile(path, content); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
-	s.cfg.TelegramBotToken, s.cfg.TelegramChatID = "", ""
-	if settings.Telegram != nil {
-		s.cfg.TelegramBotToken, s.cfg.TelegramChatID = settings.Telegram.BotToken, settings.Telegram.ChatID
-	}
-	s.apply(s.cfg)
 	return nil
 }

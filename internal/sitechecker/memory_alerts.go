@@ -92,8 +92,7 @@ func (s *MonitorStore) alertAboutIncidentLocked(incident Incident, record CheckR
 		s.enqueueAlertLocked(payload, policy, incident.ID+":recovery", now)
 		return
 	}
-	if incident.FailureCount < policy.FailureThreshold ||
-		(!incident.LastAlertedAt.IsZero() && now.Sub(incident.LastAlertedAt) < policy.Cooldown) {
+	if !policy.remindsAgain(incident, now) {
 		return
 	}
 	payload.EventType, payload.Error, payload.AlertNumber = alertEventIncidentFailure, incident.LastError, incident.AlertCount+1
@@ -127,6 +126,7 @@ func (s *MonitorStore) ClaimAlerts(limit int, now time.Time, leaseTimeout time.D
 	if leaseTimeout <= 0 {
 		leaseTimeout = time.Minute
 	}
+	held := s.alertsToHoldLocked(now)
 	var events []AlertOutboxEvent
 	busy := make(map[string]bool)
 	for _, alert := range s.alerts {
@@ -145,7 +145,7 @@ func (s *MonitorStore) ClaimAlerts(limit int, now time.Time, leaseTimeout time.D
 		line := alert.IncidentID + ":" + alert.Channel
 		due := (alert.Status == alertStatusPending && !alert.AvailableAt.After(now)) ||
 			(alert.Status == alertStatusProcessing && !alert.LockedUntil.After(now))
-		if due && !busy[line] && len(events) < limit {
+		if due && !busy[line] && len(events) < limit && !slices.Contains(held, alert.ID) {
 			alert.Status, alert.LeaseToken, alert.LockedUntil = alertStatusProcessing, newID("lease"), now.Add(leaseTimeout)
 			alert.AttemptCount++
 			alert.UpdatedAt = now
@@ -157,6 +157,28 @@ func (s *MonitorStore) ClaimAlerts(limit int, now time.Time, leaseTimeout time.D
 		busy[line] = true
 	}
 	return events
+}
+
+func (s *MonitorStore) alertsToHoldLocked(now time.Time) []string {
+	var waiting []waitingAlert
+	for _, alert := range s.alerts {
+		if alert.Channel == alertChannelTelegram && alert.Status == alertStatusPending && alert.AttemptCount == 0 {
+			waiting = append(waiting, waitingAlert{ID: alert.ID, Payload: alert.Payload, CreatedAt: alert.CreatedAt})
+		}
+	}
+	if len(waiting) == 0 {
+		return nil
+	}
+	open := make([]openOutage, 0, len(s.openIncidentByMonitor))
+	for monitorID, incidentID := range s.openIncidentByMonitor {
+		monitor := s.byID[monitorID]
+		open = append(open, openOutage{
+			Incident: s.incidents[incidentID],
+			Interval: time.Duration(monitor.IntervalSeconds) * time.Second,
+			Timeout:  time.Duration(monitor.TimeoutSeconds) * time.Second,
+		})
+	}
+	return alertsToHold(waiting, open, now)
 }
 
 func (s *MonitorStore) finishAlert(id, leaseToken string, finish func(alert *storedAlert, now time.Time)) error {

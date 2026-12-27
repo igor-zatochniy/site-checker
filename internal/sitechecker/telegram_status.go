@@ -75,6 +75,9 @@ func (s *TelegramSender) statusCard(ctx context.Context) (telegramCard, error) {
 	if s.panelURL != "" {
 		card.addLink("Open the panel", s.panelURL)
 	}
+	if len(card.buttons) > 0 {
+		card.buttons[0].Style = telegramStyleMain
+	}
 	return card, nil
 }
 
@@ -120,7 +123,7 @@ func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.
 		card.banner = telegramBannerDown
 		card.text = fmt.Sprintf("🔴 <b>%s is down</b>\n%s since %s, %s.", name(down), siteFailure(down[0]), telegramTime(incident.FirstFailureAt, now), checksInARow(incident.FailureCount))
 	case len(down) > 1:
-		card.banner = telegramBannerDown
+		card.banner, card.count = telegramBannerDown, len(down)
 		card.text = fmt.Sprintf("🔴 <b>%d of %d sites are down</b>", len(down), active)
 	case len(failing) > 0:
 		card.banner = telegramBannerFailing
@@ -137,7 +140,7 @@ func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.
 		card.banner = telegramBannerAllUp
 		card.text = fmt.Sprintf("🟢 <b>%s is up</b>\nIt answered in %s ms. %s", name(bySite[siteUp]), groupDigits(int(site.Monitor.LastLatencyMS)), checksRecap(made, failed))
 	default:
-		card.banner = telegramBannerAllUp
+		card.banner, card.count = telegramBannerAllUp, watched
 		card.text = fmt.Sprintf("🟢 <b>All %d sites are up</b>\n%s", watched, checksRecap(made, failed))
 	}
 	if len(items) == 1 {

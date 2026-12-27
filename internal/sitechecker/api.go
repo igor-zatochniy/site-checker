@@ -31,6 +31,7 @@ type APIHandler struct {
 	alerts         LiveAlertChannels
 	alertSettings  *AlertSettings
 	telegram       *TelegramClient
+	keepAwake      *KeepAwake
 }
 
 func NewAPIHandler(service *MonitorService, apiKey string, logger *slog.Logger) *APIHandler {
@@ -85,11 +86,14 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/monitors/{id}/check", h.requireAPIKey(h.withRequestTimeout(h.runManualCheck)))
 	mux.HandleFunc("GET /api/v1/monitors/{id}/stats", h.requireAPIKey(h.withRequestTimeout(h.getStats)))
 	mux.HandleFunc("GET /api/v1/incidents", h.requireAPIKey(h.withRequestTimeout(h.listIncidents)))
+	mux.HandleFunc("POST /api/v1/incidents/{id}/acknowledgement", h.requireAPIKey(h.withRequestTimeout(h.acknowledgeIncident)))
+	mux.HandleFunc("DELETE /api/v1/incidents/{id}/acknowledgement", h.requireAPIKey(h.withRequestTimeout(h.acknowledgeIncident)))
 
 	mux.HandleFunc("GET /api/v1/monitors/{id}/incidents", h.requireAPIKey(h.withRequestTimeout(h.listMonitorIncidents)))
 	mux.HandleFunc("GET /api/v1/overview", h.requireAPIKey(h.withRequestTimeout(h.getOverview)))
 	mux.HandleFunc("GET /api/v1/report", h.requireAPIKey(h.withRequestTimeout(h.getReport)))
 	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))
+	mux.HandleFunc("PUT /api/v1/settings/keep-awake", h.requireAPIKey(h.changeKeepAwake))
 	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
 	mux.HandleFunc("PUT /api/v1/alerts/telegram", h.requireAPIKey(h.connectTelegram))
 	mux.HandleFunc("DELETE /api/v1/alerts/telegram", h.requireAPIKey(h.disconnectTelegram))
@@ -298,6 +302,10 @@ func mapAPIError(err error) (int, string, string) {
 	switch {
 	case errors.Is(err, ErrMonitorNotFound):
 		return http.StatusNotFound, "monitor_not_found", "monitor not found"
+	case errors.Is(err, ErrIncidentNotFound):
+		return http.StatusNotFound, "incident_not_found", "incident not found"
+	case errors.Is(err, ErrIncidentResolved):
+		return http.StatusConflict, "incident_resolved", "the site is back, so the incident is closed"
 	case errors.Is(err, ErrMonitorExists):
 		return http.StatusConflict, "monitor_exists", "monitor already exists"
 	case errors.Is(err, ErrInvalidMonitor):

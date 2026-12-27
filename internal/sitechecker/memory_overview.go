@@ -70,20 +70,11 @@ func (s *MonitorStore) Report(query ReportQuery) []MonitorReport {
 		report := MonitorReport{
 			Monitor: monitor,
 			Stats:   periodStatsFromRecords(records, query.From, query.To),
-			Buckets: make([]PeriodStats, query.Buckets),
+			Buckets: bucketStatsFromRecords(records, query),
 			Incidents: s.incidentsLocked(monitor.ID, func(incident Incident) bool {
 				return incident.FirstFailureAt.Before(query.To) &&
 					(incident.ResolvedAt.IsZero() || !incident.ResolvedAt.Before(query.From))
 			}),
-		}
-		width := query.To.Sub(query.From) / time.Duration(query.Buckets)
-		for index := range report.Buckets {
-			from := query.From.Add(time.Duration(index) * width)
-			to := from.Add(width)
-			if index == query.Buckets-1 {
-				to = query.To
-			}
-			report.Buckets[index] = periodStatsFromRecords(records, from, to)
 		}
 		reports = append(reports, report)
 	}
@@ -106,26 +97,59 @@ func (s *MonitorStore) incidentsLocked(monitorID string, include func(Incident) 
 	return incidents
 }
 
+type statsSum struct {
+	total, failed int
+	latency       int64
+}
+
+func (s *statsSum) add(record CheckRecord) {
+	s.total++
+	if record.Success {
+		s.latency += record.LatencyMS
+	} else {
+		s.failed++
+	}
+}
+
+func (s *statsSum) stats() PeriodStats {
+	average := 0.0
+	if succeeded := s.total - s.failed; succeeded > 0 {
+		average = float64(s.latency) / float64(succeeded)
+	}
+	return newPeriodStats(s.total, s.failed, average)
+}
+
 // periodStatsFromRecords covers [from, to). A zero to leaves the end open.
 func periodStatsFromRecords(records []CheckRecord, from, to time.Time) PeriodStats {
-	var total, failed int
-	var latency int64
+	var sum statsSum
 	for _, record := range records {
-		if record.CheckedAt.Before(from) || (!to.IsZero() && !record.CheckedAt.Before(to)) {
+		if !record.CheckedAt.Before(from) && (to.IsZero() || record.CheckedAt.Before(to)) {
+			sum.add(record)
+		}
+	}
+	return sum.stats()
+}
+
+// bucketStatsFromRecords reads the history once, because the panel asks for a
+// new picture of the day every minute.
+func bucketStatsFromRecords(records []CheckRecord, query ReportQuery) []PeriodStats {
+	width := query.To.Sub(query.From) / time.Duration(query.Buckets)
+	sums := make([]statsSum, query.Buckets)
+	for _, record := range records {
+		if record.CheckedAt.Before(query.From) || !record.CheckedAt.Before(query.To) {
 			continue
 		}
-		total++
-		if record.Success {
-			latency += record.LatencyMS
-		} else {
-			failed++
+		index := query.Buckets - 1
+		if width > 0 {
+			index = min(index, int(record.CheckedAt.Sub(query.From)/width))
 		}
+		sums[index].add(record)
 	}
-	average := 0.0
-	if succeeded := total - failed; succeeded > 0 {
-		average = float64(latency) / float64(succeeded)
+	buckets := make([]PeriodStats, query.Buckets)
+	for index := range sums {
+		buckets[index] = sums[index].stats()
 	}
-	return newPeriodStats(total, failed, average)
+	return buckets
 }
 
 func checkPoints(records []CheckRecord) []CheckPoint {

@@ -102,9 +102,10 @@ type AlertOutboxRepository interface {
 	MarkAlertFailed(ctx context.Context, id, leaseToken, lastError string, retryDelay time.Duration, dead bool) error
 }
 
-// AlertDeliverer sends one event to one place.
+// AlertDeliverer sends events to one place. Several events are about the same
+// thing and make one message.
 type AlertDeliverer interface {
-	Send(ctx context.Context, event AlertOutboxEvent) error
+	Send(ctx context.Context, events ...AlertOutboxEvent) error
 }
 
 // AlertChannels sends each event to the channel that it was created for.
@@ -124,12 +125,15 @@ func NewAlertChannels(cfg Config, client *http.Client, monitors *MonitorService)
 	return channels
 }
 
-func (c AlertChannels) Send(ctx context.Context, event AlertOutboxEvent) error {
-	channel, configured := c[event.Channel]
-	if !configured {
-		return &UnknownAlertChannelError{Channel: event.Channel}
+func (c AlertChannels) Send(ctx context.Context, events ...AlertOutboxEvent) error {
+	if len(events) == 0 {
+		return nil
 	}
-	return channel.Send(ctx, event)
+	channel, configured := c[events[0].Channel]
+	if !configured {
+		return &UnknownAlertChannelError{Channel: events[0].Channel}
+	}
+	return channel.Send(ctx, events...)
 }
 
 // LiveAlertChannels are channels that can change while the program runs.
@@ -148,8 +152,8 @@ func (l *LiveAlertChannels) Get() AlertChannels {
 	return nil
 }
 
-func (l *LiveAlertChannels) Send(ctx context.Context, event AlertOutboxEvent) error {
-	return l.Get().Send(ctx, event)
+func (l *LiveAlertChannels) Send(ctx context.Context, events ...AlertOutboxEvent) error {
+	return l.Get().Send(ctx, events...)
 }
 
 // UnknownAlertChannelError means that an event waits for a channel that this
@@ -187,7 +191,16 @@ func withoutRedirects(client *http.Client) *http.Client {
 	return &alertClient
 }
 
-func (s *AlertSender) Send(ctx context.Context, event AlertOutboxEvent) error {
+func (s *AlertSender) Send(ctx context.Context, events ...AlertOutboxEvent) error {
+	for _, event := range events {
+		if err := s.post(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *AlertSender) post(ctx context.Context, event AlertOutboxEvent) error {
 	body, err := json.Marshal(event.Payload)
 	if err != nil {
 		return fmt.Errorf("encode alert payload: %w", err)
@@ -301,12 +314,8 @@ func dispatchAlertBatch(ctx context.Context, repo AlertOutboxRepository, sender 
 	}
 
 	var wg sync.WaitGroup
-	for _, event := range events {
-		wg.Add(1)
-		go func(event AlertOutboxEvent) {
-			defer wg.Done()
-			dispatchAlert(ctx, repo, sender, event, cfg, metrics, logger)
-		}(event)
+	for _, group := range alertGroups(events) {
+		wg.Go(func() { dispatchAlerts(ctx, repo, sender, group, cfg, metrics, logger) })
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
@@ -315,10 +324,24 @@ func dispatchAlertBatch(ctx context.Context, repo AlertOutboxRepository, sender 
 	return len(events), nil
 }
 
-func dispatchAlert(ctx context.Context, repo AlertOutboxRepository, sender AlertDeliverer, event AlertOutboxEvent, cfg Config, metrics *Metrics, logger *slog.Logger) {
+// dispatchAlerts sends one message and stores what happened to each of its
+// events.
+func dispatchAlerts(ctx context.Context, repo AlertOutboxRepository, sender AlertDeliverer, events []AlertOutboxEvent, cfg Config, metrics *Metrics, logger *slog.Logger) {
 	deliveryCtx, cancel := context.WithTimeout(ctx, cfg.AlertDeliveryTimeout)
-	deliveryErr := sender.Send(deliveryCtx, event)
+	deliveryErr := sender.Send(deliveryCtx, events...)
 	cancel()
+	if deliveryErr != nil && ctx.Err() != nil {
+		return
+	}
+	// Leases of all the events run out together, so none waits for another.
+	var wg sync.WaitGroup
+	for _, event := range events {
+		wg.Go(func() { finishAlert(ctx, repo, event, deliveryErr, cfg, metrics, logger) })
+	}
+	wg.Wait()
+}
+
+func finishAlert(ctx context.Context, repo AlertOutboxRepository, event AlertOutboxEvent, deliveryErr error, cfg Config, metrics *Metrics, logger *slog.Logger) {
 	if deliveryErr == nil {
 		if err := repo.MarkAlertDelivered(ctx, event.ID, event.LeaseToken); err != nil {
 			if !errors.Is(err, ErrStaleAlertLease) {
@@ -330,9 +353,6 @@ func dispatchAlert(ctx context.Context, repo AlertOutboxRepository, sender Alert
 		return
 	}
 
-	if ctx.Err() != nil {
-		return
-	}
 	var responseError *AlertDeliveryError
 	var unknownChannel *UnknownAlertChannelError
 	permanent := errors.As(deliveryErr, &responseError) && responseError.Permanent

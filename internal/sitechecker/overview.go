@@ -153,6 +153,9 @@ func (h *APIHandler) getOverview(w http.ResponseWriter, r *http.Request) {
 	if h.service.Offline() {
 		response["offline"] = true
 	}
+	if absences := h.service.absences.Between(now.Add(-overviewWindow), now); absences != nil {
+		response["absences"] = absences
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -202,11 +205,15 @@ func (h *APIHandler) getReport(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []MonitorReport{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"from":  query.From,
 		"to":    query.To,
 		"items": items,
-	})
+	}
+	if absences := h.service.absences.Between(query.From, query.To); absences != nil {
+		response["absences"] = absences
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func parseReportQuery(values url.Values, now time.Time) (ReportQuery, error) {

@@ -1041,8 +1041,7 @@ func (r *PostgresMonitorRepository) ListIncidents(ctx context.Context, status st
 			return nil, 0, err
 		}
 		rows, err = r.pool.Query(ctx, `
-			SELECT id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-				resolved_at, last_error, last_alerted_at, alert_count, created_at, updated_at
+			SELECT `+incidentColumns+`
 			FROM incidents
 			ORDER BY created_at DESC, id DESC
 			OFFSET $1 LIMIT $2
@@ -1052,8 +1051,7 @@ func (r *PostgresMonitorRepository) ListIncidents(ctx context.Context, status st
 			return nil, 0, err
 		}
 		rows, err = r.pool.Query(ctx, `
-			SELECT id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-				resolved_at, last_error, last_alerted_at, alert_count, created_at, updated_at
+			SELECT `+incidentColumns+`
 			FROM incidents
 			WHERE status = $1
 			ORDER BY created_at DESC, id DESC
@@ -1112,11 +1110,16 @@ func (r *PostgresMonitorRepository) ClaimAlerts(ctx context.Context, limit int, 
 		return nil, err
 	}
 
+	held, err := r.alertsToHold(ctx, tx, now)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `
 		WITH candidates AS (
 			SELECT id
 			FROM alert_outbox
 			WHERE attempt_count < $5
+				AND id <> ALL($6::text[])
 				AND (
 					(status = 'pending' AND available_at <= $2::timestamptz)
 					OR (status = 'processing' AND locked_until <= $2::timestamptz)
@@ -1145,7 +1148,7 @@ func (r *PostgresMonitorRepository) ClaimAlerts(ctx context.Context, limit int, 
 		WHERE outbox.id = candidates.id
 		RETURNING outbox.id, outbox.idempotency_key, outbox.incident_id,
 			outbox.monitor_id, outbox.channel, outbox.payload, outbox.attempt_count, outbox.lease_token
-	`, limit, now, leaseToken, lockedUntil, maxAttempts)
+	`, limit, now, leaseToken, lockedUntil, maxAttempts, held)
 	if err != nil {
 		return nil, err
 	}
@@ -1470,11 +1473,15 @@ func scanIncidents(rows pgx.Rows) ([]Incident, error) {
 	return incidents, rows.Err()
 }
 
+const incidentColumns = `id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
+	resolved_at, last_error, last_alerted_at, alert_count, acknowledged_at, acknowledged_by, created_at, updated_at`
+
 func scanIncident(row pgxScanner) (Incident, error) {
 	var (
-		incident    Incident
-		resolvedAt  sql.NullTime
-		lastAlerted sql.NullTime
+		incident     Incident
+		resolvedAt   sql.NullTime
+		lastAlerted  sql.NullTime
+		acknowledged sql.NullTime
 	)
 	err := row.Scan(
 		&incident.ID,
@@ -1487,6 +1494,8 @@ func scanIncident(row pgxScanner) (Incident, error) {
 		&incident.LastError,
 		&lastAlerted,
 		&incident.AlertCount,
+		&acknowledged,
+		&incident.AcknowledgedBy,
 		&incident.CreatedAt,
 		&incident.UpdatedAt,
 	)
@@ -1498,6 +1507,9 @@ func scanIncident(row pgxScanner) (Incident, error) {
 	}
 	if lastAlerted.Valid {
 		incident.LastAlertedAt = lastAlerted.Time
+	}
+	if acknowledged.Valid {
+		incident.AcknowledgedAt = acknowledged.Time
 	}
 	return incident, nil
 }
@@ -1512,14 +1524,7 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 		lastError = fmt.Sprintf("unexpected status code %d", record.StatusCode)
 	}
 
-	var (
-		incidentID   string
-		failureCount int
-		alertCount   int
-		startedAt    time.Time
-		lastAlerted  sql.NullTime
-	)
-	err := tx.QueryRow(ctx, `
+	incident, err := scanIncident(tx.QueryRow(ctx, `
 		INSERT INTO incidents (
 			id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
 			last_error, created_at, updated_at
@@ -1531,36 +1536,26 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 			last_failure_at = EXCLUDED.last_failure_at,
 			last_error = EXCLUDED.last_error,
 			updated_at = EXCLUDED.updated_at
-		RETURNING id, failure_count, alert_count, first_failure_at, last_alerted_at
-	`, newID("inc"), record.MonitorID, incidentStatusOpen, now, lastError, now).Scan(
-		&incidentID,
-		&failureCount,
-		&alertCount,
-		&startedAt,
-		&lastAlerted,
-	)
+		RETURNING `+incidentColumns, newID("inc"), record.MonitorID, incidentStatusOpen, now, lastError, now))
 	if err != nil {
 		return err
 	}
-	if !alertPolicy.Enabled || failureCount < alertPolicy.FailureThreshold {
-		return nil
-	}
-	if lastAlerted.Valid && now.Sub(lastAlerted.Time) < alertPolicy.Cooldown {
+	if !alertPolicy.Enabled || !alertPolicy.remindsAgain(incident, now) {
 		return nil
 	}
 
 	created, err := enqueueAlert(ctx, tx, alertPolicy, AlertPayload{
 		EventType:           alertEventIncidentFailure,
-		IncidentID:          incidentID,
+		IncidentID:          incident.ID,
 		MonitorID:           record.MonitorID,
 		URL:                 monitor.URL,
 		StatusCode:          record.StatusCode,
 		Error:               lastError,
-		ConsecutiveFailures: failureCount,
-		AlertNumber:         alertCount + 1,
+		ConsecutiveFailures: incident.FailureCount,
+		AlertNumber:         incident.AlertCount + 1,
 		CheckedAt:           record.CheckedAt.UTC(),
-		StartedAt:           startedAt.UTC(),
-	}, incidentID+":failure:"+strconv.Itoa(failureCount), now)
+		StartedAt:           incident.FirstFailureAt.UTC(),
+	}, incident.ID+":failure:"+strconv.Itoa(incident.FailureCount), now)
 	if err != nil || !created {
 		return err
 	}
@@ -1571,7 +1566,7 @@ func upsertIncidentAndAlert(ctx context.Context, tx pgx.Tx, record CheckRecord, 
 			alert_count = alert_count + 1,
 			updated_at = $2::timestamptz
 		WHERE id = $1
-	`, incidentID, now)
+	`, incident.ID, now)
 	return err
 }
 

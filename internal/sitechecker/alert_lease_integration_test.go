@@ -105,7 +105,7 @@ func verifyPostgresAlertFinalizationMargin(t *testing.T, parent context.Context,
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		dispatchAlert(ctx, finalizing, sender, event, cfg, NewMetrics("test", "test", "test", 0), discardLogger())
+		dispatchAlerts(ctx, finalizing, sender, []AlertOutboxEvent{event}, cfg, NewMetrics("test", "test", "test", 0), discardLogger())
 	}()
 	select {
 	case <-finalizing.started:

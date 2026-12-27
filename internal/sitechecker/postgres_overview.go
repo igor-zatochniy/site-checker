@@ -82,8 +82,7 @@ func (r *PostgresMonitorRepository) Overview(ctx context.Context, since time.Tim
 	}
 
 	rows, err = r.pool.Query(ctx, `
-		SELECT id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-			resolved_at, last_error, last_alerted_at, alert_count, created_at, updated_at
+		SELECT `+incidentColumns+`
 		FROM incidents
 		WHERE status = 'open' AND monitor_id = ANY($1)
 	`, ids)
@@ -112,8 +111,7 @@ func (r *PostgresMonitorRepository) MonitorIncidents(ctx context.Context, id str
 		return nil, 0, err
 	}
 	rows, err := r.pool.Query(ctx, `
-		SELECT id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-			resolved_at, last_error, last_alerted_at, alert_count, created_at, updated_at
+		SELECT `+incidentColumns+`
 		FROM incidents
 		WHERE monitor_id = $1
 		ORDER BY created_at DESC, id DESC
@@ -212,8 +210,7 @@ func (r *PostgresMonitorRepository) Report(ctx context.Context, query ReportQuer
 	}
 
 	rows, err = r.pool.Query(ctx, `
-		SELECT id, monitor_id, status, failure_count, first_failure_at, last_failure_at,
-			resolved_at, last_error, last_alerted_at, alert_count, created_at, updated_at
+		SELECT `+incidentColumns+`
 		FROM incidents
 		WHERE monitor_id = ANY($1) AND first_failure_at < $3
 			AND (resolved_at IS NULL OR resolved_at >= $2)

@@ -198,6 +198,58 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/IncidentListResponse"
+  /api/v1/incidents/{id}/acknowledgement:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      tags: [Incidents]
+      summary: Take care of an open incident
+      description: >-
+        Stops the reminders about it. The message that the site is back still goes
+        out. A second request changes nothing.
+      operationId: acknowledgeIncident
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: The incident
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The incident is already resolved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      tags: [Incidents]
+      summary: Take an acknowledgement back
+      operationId: unacknowledgeIncident
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: The incident
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Incident"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The incident is already resolved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/v1/monitors/{id}/incidents:
     parameters:
       - $ref: "#/components/parameters/MonitorID"
@@ -291,6 +343,42 @@ paths:
       responses:
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
+  /api/v1/settings/keep-awake:
+    put:
+      tags: [Overview]
+      summary: Keep the computer from falling asleep
+      description: >-
+        For the Windows app only. The computer stays awake while it is plugged in
+        and there are sites to check.
+      operationId: changeKeepAwake
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [enabled]
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation does not decide how the computer sleeps
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
         "200":
           description: Settings
           content:
@@ -736,6 +824,13 @@ components:
           format: date-time
         alert_count:
           type: integer
+        acknowledged_at:
+          type: string
+          format: date-time
+          description: Since when somebody takes care of it. Absent while nobody does.
+        acknowledged_by:
+          type: string
+          description: First name of the person, known only from a Telegram group.
         created_at:
           type: string
           format: date-time
@@ -877,6 +972,26 @@ components:
         offline:
           type: boolean
           description: Present and true while the computer that runs the desktop app has no internet.
+        absences:
+          type: array
+          description: >-
+            Desktop app only. Times within `window_days` when nobody checked the
+            sites, oldest first.
+          items:
+            $ref: "#/components/schemas/Absence"
+    Absence:
+      type: object
+      required: [from, to, reason]
+      properties:
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          enum: [asleep, closed, offline, unknown]
     AlertTrouble:
       type: object
       description: >-
@@ -923,6 +1038,11 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/MonitorReport"
+        absences:
+          type: array
+          description: Desktop app only. Times within the period when nobody checked the sites.
+          items:
+            $ref: "#/components/schemas/Absence"
     PanelSettings:
       type: object
       required: [desktop, version, alerts]
@@ -958,6 +1078,9 @@ components:
               type: string
             url:
               type: string
+        keep_awake:
+          type: boolean
+          description: Whether the app keeps the computer awake. Absent where it cannot.
     TestAlertResponse:
       type: object
       required: [results]
