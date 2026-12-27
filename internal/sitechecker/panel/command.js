@@ -5,6 +5,7 @@ import { connected, openAlerts } from './alerts.js';
 import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { openNote } from './note.js';
 import { hasReports } from './monthly.js';
+import { clients, hasClients, openClient } from './clients.js';
 import { takenBy } from './store.js';
 
 // Ctrl K: every page and every action, found by typing a few letters.
@@ -41,6 +42,8 @@ function general(all, go) {
   return [
     active.length ? { text: `Check ${active.length === 1 ? 'the site' : `all ${active.length} sites`} now`, run: () => check(active) } : null,
     { text: 'Add sites', run: openAdd },
+    hasClients() ? { text: 'Open the clients', run: () => go('/clients') } : null,
+    hasClients() ? { text: 'Add a client', run: () => openClient() } : null,
     { text: 'Open the incidents', run: () => go('/incidents') },
     { text: 'Open the client report', run: () => go('/report') },
     hasReports() ? { text: 'Open the monthly reports', run: () => go('/reports') } : null,
@@ -61,6 +64,7 @@ export function openCommands(go) {
     return [
       sites.length ? { name: sites[0].name, row: sites[0], items: siteActions(sites[0], go) } : null,
       { name: 'Other sites', items: sites.slice(1, SHOWN).map(page) },
+      { name: 'Clients', items: clients().filter(({ name }) => fits(name)).slice(0, SHOWN).map((client) => ({ text: client.name, run: () => openClient(client) })) },
       { name: 'Actions', items: general(all, go).filter(({ text }) => fits(text)) },
     ].filter((group) => group?.items.length);
   }

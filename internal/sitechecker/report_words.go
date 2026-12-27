@@ -3,6 +3,7 @@ package sitechecker
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,22 +14,25 @@ import (
 // reportWords are the texts of a monthly report. They say the same as the
 // report in the panel.
 type reportWords struct {
-	title string // of the message with the file
+	// Of the message with the file, about one site and about several.
+	title, titleOfMany string
 	// The month alone, as in "December 2026", and days from one to another.
-	months   [12]string
-	days     string // day, day, month, year
-	day      string // day, month, year
-	headline struct {
-		up, upWhenChecked string
-		down              string // duration
-	}
+	months        [12]string
+	days          string // day, day, month, year
+	day           string // day, month, year
+	headline      reportHeadline
 	checksFine    string // checks
 	oneFailed     string // checks
 	severalFailed string // checks, failed checks
 	fast, slow    string
+	manyFast      string
+	manySlow      string // site
+	manySlowSites string // sites
+	manyOne       string // site, duration
 	oneOutage     string // moment
 	outages       string // outages, duration, moment
 	covered       string // percent
+	manyOutages   string // outages, site, duration, moment
 
 	uptime, average                                        string
 	checks, outageCount, downtime, longest, coverage, pace string
@@ -38,6 +42,7 @@ type reportWords struct {
 	daily, dailyNote, outageNote     string
 	outageList, moreOutages, notOver string // more outages has a count
 	zone                             string
+	columns                          [5]string // site, uptime, outages, downtime, answer
 	reasons                          map[string]string
 	noAnswerIn                       string // seconds
 	status                           string // code
@@ -46,13 +51,28 @@ type reportWords struct {
 	signature                                           string
 }
 
+type reportHeadline struct {
+	up, upWhenChecked string
+	down              string // duration
+	// About several sites: those that went down, and all of them.
+	manyUp   string
+	manyDown func(fell, total int) string
+}
+
 var wordsOfReports = map[string]*reportWords{
 	"en": {
-		title:  "Website report",
+		title: "Website report", titleOfMany: "Report about your websites",
 		months: [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
 		days:   "%d to %d %s %d", day: "%d %s %d",
-		headline: struct{ up, upWhenChecked, down string }{
+		headline: reportHeadline{
 			"Your site stayed up", "There were no outages during the checks", "Your site was down for %s",
+			"All of your sites stayed up",
+			func(fell, total int) string {
+				if fell == total {
+					return "Every one of your sites went down"
+				}
+				return fmt.Sprintf("%d of your %d sites went down", fell, total)
+			},
 		},
 		checksFine: "%s and not one failure.", oneFailed: "%s. One failed, and the site was back right away.",
 		severalFailed: "%s. %s failed, and each time the site was back right away.",
@@ -62,7 +82,10 @@ var wordsOfReports = map[string]*reportWords{
 		uptime:  "Uptime", average: "Average answer",
 		checks: "Checks", outageCount: "Outages", downtime: "Total downtime", longest: "Longest answer", coverage: "Monitoring coverage", pace: "Time between checks",
 		checkForms: simplePlural("check", "checks"), outageForms: simplePlural("outage", "outages"),
-		daily: "Day by day", dailyNote: "The higher the bar, the slower the answer.", outageNote: "An orange bar is a day with an outage.",
+		manyFast: "Every site also answered fast.", manySlow: "%s answers slowly, and that is worth fixing.", manySlowSites: "These sites answer slowly, and that is worth fixing: %s.", manyOne: "%s was down for %s.",
+		manyOutages: "%s. The longest one, on %s, lasted %s and began %s.",
+		columns:     [5]string{"Site", "Uptime", "Outages", "Downtime", "Average answer"},
+		daily:       "Day by day", dailyNote: "The higher the bar, the slower the answer.", outageNote: "An orange bar is a day with an outage.",
 		outageList: "Outages", moreOutages: "Shorter outages that are not on this list: %s.", notOver: "not over yet",
 		zone: "Time zone: %s.",
 		reasons: map[string]string{
@@ -74,11 +97,18 @@ var wordsOfReports = map[string]*reportWords{
 		signature: "Checked with Site Checker",
 	},
 	"uk": {
-		title:  "Звіт про сайт",
+		title: "Звіт про сайт", titleOfMany: "Звіт про сайти",
 		months: [12]string{"січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень", "жовтень", "листопад", "грудень"},
 		days:   "%d–%d %s %d р.", day: "%d %s %d р.",
-		headline: struct{ up, upWhenChecked, down string }{
+		headline: reportHeadline{
 			"Ваш сайт працював без збоїв", "Під час перевірок збоїв не було", "Ваш сайт не працював %s",
+			"Усі ваші сайти працювали без збоїв",
+			func(fell, total int) string {
+				if fell == total {
+					return "Збої були на кожному вашому сайті"
+				}
+				return fmt.Sprintf("Збої були на %d із %d ваших сайтів", fell, total)
+			},
 		},
 		checksFine: "%s і жодної невдалої.", oneFailed: "%s. Одна була невдалою, і сайт одразу відновився.",
 		severalFailed: "%s. Невдалих – %s, і щоразу сайт одразу відновлювався.",
@@ -88,7 +118,10 @@ var wordsOfReports = map[string]*reportWords{
 		uptime:  "Доступність сайту", average: "Середній час відповіді",
 		checks: "Кількість перевірок", outageCount: "Кількість збоїв", downtime: "Загальний час простою", longest: "Найдовша відповідь", coverage: "Покриття моніторингом", pace: "Час між перевірками",
 		checkForms: slavicPlural("перевірка", "перевірки", "перевірок"), outageForms: slavicPlural("збій", "збої", "збоїв"),
-		daily: "День за днем", dailyNote: "Що вищий стовпчик, то повільніша відповідь.", outageNote: "Помаранчевий – день зі збоєм.",
+		manyFast: "Усі сайти відповідали швидко.", manySlow: "%s відповідає повільно, це варто виправити.", manySlowSites: "Повільно відповідають %s, це варто виправити.", manyOne: "%s не працював %s.",
+		manyOutages: "%s. Найдовший, на %s, тривав %s і почався %s.",
+		columns:     [5]string{"Сайт", "Доступність", "Збої", "Простій", "Відповідь"},
+		daily:       "День за днем", dailyNote: "Що вищий стовпчик, то повільніша відповідь.", outageNote: "Помаранчевий – день зі збоєм.",
 		outageList: "Збої", moreOutages: "Коротші збої, яких немає в списку: %s.", notOver: "ще триває",
 		zone: "Часовий пояс: %s.",
 		reasons: map[string]string{
@@ -100,11 +133,18 @@ var wordsOfReports = map[string]*reportWords{
 		signature: "Перевірено в Site Checker",
 	},
 	"ru": {
-		title:  "Отчёт о сайте",
+		title: "Отчёт о сайте", titleOfMany: "Отчёт о сайтах",
 		months: [12]string{"январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"},
 		days:   "%d–%d %s %d г.", day: "%d %s %d г.",
-		headline: struct{ up, upWhenChecked, down string }{
+		headline: reportHeadline{
 			"Ваш сайт работал без сбоев", "Во время проверок сбоев не было", "Ваш сайт не работал %s",
+			"Все ваши сайты работали без сбоев",
+			func(fell, total int) string {
+				if fell == total {
+					return "Сбои были на каждом вашем сайте"
+				}
+				return fmt.Sprintf("Сбои были на %d из %d ваших сайтов", fell, total)
+			},
 		},
 		checksFine: "%s и ни одной неудачной.", oneFailed: "%s. Одна была неудачной, и сайт сразу восстановился.",
 		severalFailed: "%s. Неудачных – %s, и каждый раз сайт сразу восстанавливался.",
@@ -114,7 +154,10 @@ var wordsOfReports = map[string]*reportWords{
 		uptime:  "Доступность сайта", average: "Среднее время ответа",
 		checks: "Количество проверок", outageCount: "Количество сбоев", downtime: "Общее время простоя", longest: "Самый долгий ответ", coverage: "Покрытие мониторингом", pace: "Время между проверками",
 		checkForms: slavicPlural("проверка", "проверки", "проверок"), outageForms: slavicPlural("сбой", "сбоя", "сбоев"),
-		daily: "День за днём", dailyNote: "Чем выше столбик, тем медленнее ответ.", outageNote: "Оранжевый – день со сбоем.",
+		manyFast: "Все сайты отвечали быстро.", manySlow: "%s отвечает медленно, это стоит исправить.", manySlowSites: "Медленно отвечают %s, это стоит исправить.", manyOne: "%s не работал %s.",
+		manyOutages: "%s. Самый долгий, на %s, длился %s и начался %s.",
+		columns:     [5]string{"Сайт", "Доступность", "Сбои", "Простой", "Ответ"},
+		daily:       "День за днём", dailyNote: "Чем выше столбик, тем медленнее ответ.", outageNote: "Оранжевый – день со сбоем.",
 		outageList: "Сбои", moreOutages: "Более короткие сбои, которых нет в списке: %s.", notOver: "ещё не закончился",
 		zone: "Часовой пояс: %s.",
 		reasons: map[string]string{
@@ -126,11 +169,21 @@ var wordsOfReports = map[string]*reportWords{
 		signature: "Проверено в Site Checker",
 	},
 	"de": {
-		title:  "Website-Bericht",
+		title: "Website-Bericht", titleOfMany: "Bericht über Ihre Websites",
 		months: [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
 		days:   "%d.–%d. %s %d", day: "%d. %s %d",
-		headline: struct{ up, upWhenChecked, down string }{
+		headline: reportHeadline{
 			"Ihre Website war durchgehend erreichbar", "Bei den Prüfungen gab es keine Ausfälle", "Ihre Website war %s nicht erreichbar",
+			"Alle Ihre Websites waren durchgehend erreichbar",
+			func(fell, total int) string {
+				switch fell {
+				case total:
+					return "Jede Ihrer Websites ist ausgefallen"
+				case 1:
+					return fmt.Sprintf("Eine Ihrer %d Websites ist ausgefallen", total)
+				}
+				return fmt.Sprintf("%d Ihrer %d Websites sind ausgefallen", fell, total)
+			},
 		},
 		checksFine: "%s und kein einziger Fehler.", oneFailed: "%s. Eine schlug fehl, danach war die Website sofort wieder da.",
 		severalFailed: "%s. %s schlugen fehl, und jedes Mal war die Website sofort wieder da.",
@@ -140,7 +193,10 @@ var wordsOfReports = map[string]*reportWords{
 		uptime:  "Verfügbarkeit", average: "Durchschnittliche Antwortzeit",
 		checks: "Prüfungen", outageCount: "Ausfälle", downtime: "Ausfallzeit insgesamt", longest: "Längste Antwortzeit", coverage: "Abdeckung der Überwachung", pace: "Zeit zwischen Prüfungen",
 		checkForms: simplePlural("Prüfung", "Prüfungen"), outageForms: simplePlural("Ausfall", "Ausfälle"),
-		daily: "Tag für Tag", dailyNote: "Je höher der Balken, desto langsamer die Antwort.", outageNote: "Orange ist ein Tag mit einem Ausfall.",
+		manyFast: "Alle Websites haben auch schnell geantwortet.", manySlow: "%s antwortet langsam, das sollte man beheben.", manySlowSites: "Diese Websites antworten langsam, das sollte man beheben: %s.", manyOne: "%s war %s nicht erreichbar.",
+		manyOutages: "%s. Der längste, auf %s, dauerte %s und begann %s.",
+		columns:     [5]string{"Website", "Verfügbarkeit", "Ausfälle", "Ausfallzeit", "Antwortzeit"},
+		daily:       "Tag für Tag", dailyNote: "Je höher der Balken, desto langsamer die Antwort.", outageNote: "Orange ist ein Tag mit einem Ausfall.",
 		outageList: "Ausfälle", moreOutages: "Kürzere Ausfälle, die nicht in der Liste stehen: %s.", notOver: "dauert noch an",
 		zone: "Zeitzone: %s.",
 		reasons: map[string]string{
@@ -158,6 +214,8 @@ const (
 	slowAnswerMS = 1000
 	// A report with less coverage says so in its first lines.
 	wholeCoverage = 0.99
+	// Telegram takes 1024 characters below a file.
+	longestCaption = 950
 )
 
 func (l *clientLanguage) report() *reportWords { return wordsOfReports[l.Code] }
@@ -250,26 +308,23 @@ func (l *clientLanguage) headline(site SiteMonth) string {
 }
 
 // story explains the headline.
-func (l *clientLanguage) story(site SiteMonth, zone *time.Location) string {
+func (l *clientLanguage) story(site SiteMonth, zone *time.Location, speed bool) string {
 	words := l.report()
-	checks := l.count(site.Checks, words.checkForms)
 	var story []string
-	switch {
-	case len(site.Outages) == 1:
+	switch len(site.Outages) {
+	case 0:
+		story = append(story, l.checksOf(site))
+	case 1:
 		story = append(story, fmt.Sprintf(words.oneOutage, l.when(site.Outages[0].From, zone)))
-	case len(site.Outages) > 1:
+	default:
 		longest := site.longestOutage()
 		story = append(story, fmt.Sprintf(words.outages, l.count(len(site.Outages), words.outageForms), l.duration(longest.span()), l.when(longest.From, zone)))
-	case site.Failed == 1:
-		story = append(story, fmt.Sprintf(words.oneFailed, checks))
-	case site.Failed > 1:
-		story = append(story, fmt.Sprintf(words.severalFailed, checks, l.number(site.Failed)))
-	default:
-		story = append(story, fmt.Sprintf(words.checksFine, checks))
 	}
-	if site.AverageMS > slowAnswerMS {
+	switch {
+	case !speed:
+	case site.AverageMS > slowAnswerMS:
 		story = append(story, words.slow)
-	} else if site.Failed == 0 {
+	case site.Failed == 0:
 		story = append(story, words.fast)
 	}
 	if site.Covered < wholeCoverage {
@@ -278,11 +333,118 @@ func (l *clientLanguage) story(site SiteMonth, zone *time.Location) string {
 	return strings.Join(story, " ")
 }
 
-// caption goes with the file, ready to be passed on to the client.
-func (l *clientLanguage) caption(site SiteMonth, month time.Time) string {
+// checksOf says how the checks went when there was no outage.
+func (l *clientLanguage) checksOf(site SiteMonth) string {
 	words := l.report()
-	return fmt.Sprintf("%s: %s, %s\n\n%s.\n%s: %s. %s: %s.", words.title, shortSiteName(site.URL), l.monthName(month),
-		l.headline(site), words.uptime, l.uptime(site.stats()), words.average, l.answer(site.AverageMS))
+	checks := l.count(site.Checks, words.checkForms)
+	switch site.Failed {
+	case 0:
+		return fmt.Sprintf(words.checksFine, checks)
+	case 1:
+		return fmt.Sprintf(words.oneFailed, checks)
+	default:
+		return fmt.Sprintf(words.severalFailed, checks, l.number(site.Failed))
+	}
+}
+
+// headlineOfMany is the most important news about several sites.
+func (l *clientLanguage) headlineOfMany(sites []SiteMonth) string {
+	words := l.report().headline
+	fell, whole := 0, true
+	for _, site := range sites {
+		if len(site.Outages) > 0 {
+			fell++
+		}
+		whole = whole && site.Covered >= wholeCoverage
+	}
+	switch {
+	case fell > 0:
+		return words.manyDown(fell, len(sites))
+	case !whole:
+		return words.upWhenChecked
+	default:
+		return words.manyUp
+	}
+}
+
+func (l *clientLanguage) storyOfMany(sites []SiteMonth, zone *time.Location, speed bool) string {
+	words, total := l.report(), togetherOf(sites)
+	var story, slow []string
+	for _, site := range sites {
+		if site.AverageMS > slowAnswerMS {
+			slow = append(slow, shortSiteName(site.URL))
+		}
+	}
+	if len(total.Outages) == 0 {
+		story = append(story, l.checksOf(total))
+	} else {
+		longest := total.longestOutage()
+		site := sites[slices.IndexFunc(sites, func(site SiteMonth) bool { return slices.Contains(site.Outages, longest) })]
+		name, span, moment := shortSiteName(site.URL), l.duration(longest.span()), l.when(longest.From, zone)
+		if len(total.Outages) == 1 {
+			story = append(story, fmt.Sprintf(words.manyOne, name, span), fmt.Sprintf(words.oneOutage, moment))
+		} else {
+			story = append(story, fmt.Sprintf(words.manyOutages, l.count(len(total.Outages), words.outageForms), name, span, moment))
+		}
+	}
+	switch {
+	case !speed:
+	case len(slow) == 1:
+		story = append(story, fmt.Sprintf(words.manySlow, slow[0]))
+	case len(slow) > 1:
+		named := slow[:min(len(slow), 3)]
+		list := strings.Join(named, ", ")
+		if len(named) < len(slow) {
+			list += "…"
+		}
+		story = append(story, fmt.Sprintf(words.manySlowSites, list))
+	case total.Failed == 0:
+		story = append(story, words.manyFast)
+	}
+	return strings.Join(story, " ")
+}
+
+// caption goes with the file, ready to be passed on to the client.
+func (l *clientLanguage) caption(report clientReport, month time.Time) string {
+	words := l.report()
+	if len(report.Sites) == 1 {
+		site := report.Sites[0]
+		caption := fmt.Sprintf("%s: %s, %s\n\n%s.\n%s: %s.", words.title, shortSiteName(site.URL), l.monthName(month),
+			l.headline(site), words.uptime, l.uptime(site.stats()))
+		if report.shows(reportPartSpeed) {
+			caption += fmt.Sprintf(" %s: %s.", words.average, l.answerOf(site))
+		}
+		return caption
+	}
+	caption := fmt.Sprintf("%s: %s, %s\n\n%s.\n", words.titleOfMany, report.Client, l.monthName(month), l.headlineOfMany(report.Sites))
+	for _, site := range report.Sites {
+		line := fmt.Sprintf("\n%s: %s %s", shortSiteName(site.URL), l.inside(words.columns[1]), l.uptime(site.stats()))
+		if report.shows(reportPartSpeed) {
+			line += fmt.Sprintf(", %s %s", l.inside(words.columns[4]), l.answerOf(site))
+		}
+		if utf8.RuneCountInString(caption+line) > longestCaption {
+			return caption + "\n…"
+		}
+		caption += line
+	}
+	return caption
+}
+
+// answerOf is a dash for a site that never answered.
+func (l *clientLanguage) answerOf(site SiteMonth) string {
+	if site.Checks <= site.Failed {
+		return "–"
+	}
+	return l.answer(site.AverageMS)
+}
+
+// inside writes a title in the middle of a sentence. German nouns stay large.
+func (l *clientLanguage) inside(title string) string {
+	if l.Code == "de" {
+		return title
+	}
+	first, size := utf8.DecodeRuneInString(title)
+	return string(unicode.ToLower(first)) + title[size:]
 }
 
 func capitalized(text string) string {

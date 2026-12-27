@@ -26,6 +26,8 @@ import (
 
 const (
 	reportsFolder = "reports"
+	// presentMonth names the month that is not over yet in an address.
+	presentMonth  = "current"
 	reportsFormat = 1
 	keptReports   = 12 // months
 
@@ -90,6 +92,7 @@ type Reports struct {
 	dir          string
 	settingsPath string
 	repo         *FileMonitorRepository
+	clients      *Clients
 	policy       func() AlertPolicy
 	telegram     func() *TelegramSender
 	zone         *time.Location
@@ -106,10 +109,10 @@ type Reports struct {
 	retryAt  time.Time
 }
 
-func NewReports(dataDir string, repo *FileMonitorRepository, policy func() AlertPolicy, telegram func() *TelegramSender, logger *slog.Logger) *Reports {
+func NewReports(dataDir string, repo *FileMonitorRepository, clients *Clients, policy func() AlertPolicy, telegram func() *TelegramSender, logger *slog.Logger) *Reports {
 	reports := &Reports{
 		dir: filepath.Join(dataDir, reportsFolder), settingsPath: filepath.Join(dataDir, settingsFileName),
-		repo: repo, policy: policy, telegram: telegram, zone: time.Local, pause: reportsPause, logger: logger, changed: make(chan struct{}, 1),
+		repo: repo, clients: clients, policy: policy, telegram: telegram, zone: time.Local, pause: reportsPause, logger: logger, changed: make(chan struct{}, 1),
 	}
 	reports.reload()
 	return reports
@@ -244,6 +247,11 @@ func (r *Reports) keep(month string, first, now time.Time) bool {
 		return true
 	}
 	sites, err := r.repo.store.Month(month, r.zone, r.threshold(), now)
+	for index := range sites {
+		if client, found := r.clients.Of(sites[index].ID); found {
+			sites[index].ClientID = client.ID
+		}
+	}
 	made := &reportedMonth{Format: reportsFormat, Month: month, MadeAt: now.UTC(), Sites: sites}
 	if err == nil {
 		err = r.saveLocked(made)
@@ -276,19 +284,70 @@ func (r *Reports) keep(month string, first, now time.Time) bool {
 
 func (r *Reports) threshold() int { return max(1, r.policy().FailureThreshold) }
 
+// reportGroup is what goes into one file.
+type reportGroup struct {
+	id     string // of the client, or of a site that belongs to nobody
+	client Client
+	sites  []SiteMonth
+}
+
+func (g reportGroup) report() clientReport {
+	return clientReport{Client: g.client.Name, Without: g.client.Without, Sites: g.sites}
+}
+
+func (g reportGroup) sent() bool {
+	return !slices.ContainsFunc(g.sites, func(site SiteMonth) bool { return site.SentAt.IsZero() })
+}
+
+// groups puts the sites of a client together, the way they belong today.
+func (r *Reports) groups(sites []SiteMonth) []reportGroup {
+	groups := []reportGroup{}
+	for _, site := range sites {
+		client, found := r.clientOf(site)
+		if !found {
+			groups = append(groups, reportGroup{id: site.ID, sites: []SiteMonth{site}})
+			continue
+		}
+		index := slices.IndexFunc(groups, func(group reportGroup) bool { return group.id == client.ID })
+		if index < 0 {
+			index = len(groups)
+			groups = append(groups, reportGroup{id: client.ID, client: client})
+		}
+		groups[index].sites = append(groups[index].sites, site)
+	}
+	return groups
+}
+
+func (r *Reports) clientOf(site SiteMonth) (Client, bool) {
+	if _, err := r.repo.store.Get(site.ID); err != nil {
+		return r.clients.Get(site.ClientID)
+	}
+	return r.clients.Of(site.ID)
+}
+
+// waiting lists the reports of a month that should be in Telegram but are not.
+func (r *Reports) waiting(month string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := []string{}
+	if !r.settings.Send || r.months[month] == nil {
+		return ids
+	}
+	for _, group := range r.groups(r.months[month].Sites) {
+		if !group.sent() && (group.client.ID == "" || group.client.Send) {
+			ids = append(ids, group.id)
+		}
+	}
+	return ids
+}
+
 // sendMonth sends what is not in Telegram yet. The first message makes a sound,
 // and the files after it do not.
 func (r *Reports) sendMonth(ctx context.Context, month string) error {
 	r.mu.Lock()
-	stored := r.months[month]
-	told := !stored.ToldAt.IsZero()
-	var waiting []string
-	for _, site := range stored.Sites {
-		if site.SentAt.IsZero() {
-			waiting = append(waiting, site.ID)
-		}
-	}
+	told := !r.months[month].ToldAt.IsZero()
 	r.mu.Unlock()
+	waiting := r.waiting(month)
 	if len(waiting) == 0 {
 		return nil
 	}
@@ -309,8 +368,8 @@ func (r *Reports) sendMonth(ctx context.Context, month string) error {
 			return ctx.Err()
 		case <-time.After(r.pause):
 		}
-		if !r.Panel().Send {
-			return nil // somebody changed their mind
+		if !slices.Contains(r.waiting(month), id) {
+			continue // somebody changed their mind
 		}
 		err := r.Send(ctx, month, id)
 		if err == nil || errors.Is(err, errNoReport) {
@@ -326,15 +385,15 @@ func (r *Reports) sendMonth(ctx context.Context, month string) error {
 	if trouble != nil {
 		return trouble
 	}
-	r.logger.Info("The reports of the month are in Telegram", "month", month, "sites", len(waiting))
+	r.logger.Info("The reports of the month are in Telegram", "month", month, "reports", len(waiting))
 	return nil
 }
 
 func (r *Reports) announcement(month string, count int, panelURL string) telegramCard {
 	from, _, _ := monthBounds(month, r.zone)
-	what := "Here is the report of your site. Forward the file to the client."
+	what := "Here is the report. Forward the file to the client."
 	if count > 1 {
-		what = fmt.Sprintf("Here are the reports of %d sites. Forward each file to its client.", count)
+		what = fmt.Sprintf("Here are %d reports. Forward each file to its client.", count)
 	}
 	card := telegramCard{text: "<b>Client reports for " + html.EscapeString(clientLanguages[0].monthName(from)) + "</b>\n" + what}
 	if panelURL != "" {
@@ -358,7 +417,7 @@ func (r *Reports) remember(month string, change func(month *reportedMonth)) {
 	}
 }
 
-// Send sends the report of one site to Telegram.
+// Send sends the report of a client, or of one site, to Telegram.
 func (r *Reports) Send(ctx context.Context, month, id string) error {
 	report, err := r.Report(month, id, "", time.Now())
 	if err != nil {
@@ -374,7 +433,7 @@ func (r *Reports) Send(ctx context.Context, month, id string) error {
 	}
 	r.remember(month, func(stored *reportedMonth) {
 		for index := range stored.Sites {
-			if stored.Sites[index].ID == id {
+			if slices.Contains(report.Sites, stored.Sites[index].ID) {
 				stored.Sites[index].SentAt = time.Now().UTC()
 			}
 		}
@@ -387,10 +446,16 @@ type ReadyReport struct {
 	Name    string
 	Caption string
 	Content []byte
+	// Sites are the IDs of the sites inside.
+	Sites []string
 }
 
-// Report draws the report of one site. The present month is possible as well.
+// Report draws the report of a client, or of one site. The present month is
+// possible as well.
 func (r *Reports) Report(month, id, language string, now time.Time) (ReadyReport, error) {
+	if month == presentMonth {
+		month = now.In(r.zone).Format(monthLayout)
+	}
 	from, _, err := monthBounds(month, r.zone)
 	if err != nil {
 		return ReadyReport{}, errNoReport
@@ -399,25 +464,53 @@ func (r *Reports) Report(month, id, language string, now time.Time) (ReadyReport
 	if err != nil {
 		return ReadyReport{}, err
 	}
-	index := slices.IndexFunc(sites, func(site SiteMonth) bool { return site.ID == id })
-	if index < 0 {
+	group, found := r.group(sites, id)
+	if !found {
 		return ReadyReport{}, errNoReport
 	}
-	site := sites[index]
 	r.mu.Lock()
 	look := ReportLook{Logo: r.logo, Name: r.settings.Name, Signed: !r.settings.Unsigned}
 	usual := r.settings.Language
 	r.mu.Unlock()
-	words := languageFor(language, r.languageOf(site), usual)
-	return ReadyReport{
-		Name:    reportName(site.URL, month),
-		Caption: words.caption(site, from),
-		Content: monthlyReport(site, words, look, r.zone),
-	}, nil
+	report := group.report()
+	ready := ReadyReport{Name: reportName(group.name(), month)}
+	for _, site := range group.sites {
+		ready.Sites = append(ready.Sites, site.ID)
+	}
+	words := languageFor(language, r.languageOf(group.sites[0]), usual)
+	ready.Caption, ready.Content = words.caption(report, from), monthlyReport(report, words, look, r.zone)
+	return ready, nil
 }
 
-// languageOf is the language of the site today, even in an old report.
+// group finds what belongs into the file of a client or of a single site.
+func (r *Reports) group(sites []SiteMonth, id string) (reportGroup, bool) {
+	groups := r.groups(sites)
+	if index := slices.IndexFunc(groups, func(group reportGroup) bool { return group.id == id }); index >= 0 {
+		return groups[index], true
+	}
+	for _, group := range groups {
+		if index := slices.IndexFunc(group.sites, func(site SiteMonth) bool { return site.ID == id }); index >= 0 {
+			group.id, group.sites = id, group.sites[index:index+1]
+			return group, true
+		}
+	}
+	return reportGroup{}, false
+}
+
+// name is for the file: the client if there is more than one site inside.
+func (g reportGroup) name() string {
+	if len(g.sites) > 1 {
+		return g.client.Name
+	}
+	return siteName(g.sites[0].URL)
+}
+
+// languageOf is the language of the client or the site today, even in an old
+// report.
 func (r *Reports) languageOf(site SiteMonth) string {
+	if client, found := r.clientOf(site); found {
+		return client.Language
+	}
 	if monitor, err := r.repo.store.Get(site.ID); err == nil {
 		return monitor.ClientLanguage
 	}
@@ -438,13 +531,13 @@ func (r *Reports) sitesOf(month string, now time.Time) ([]SiteMonth, error) {
 
 // reportName keeps the letters of every language and drops what a file name
 // cannot have.
-func reportName(address, month string) string {
-	name := strings.Map(func(letter rune) rune {
+func reportName(name, month string) string {
+	name = strings.Map(func(letter rune) rune {
 		if unicode.IsLetter(letter) || unicode.IsDigit(letter) || letter == '.' || letter == '-' {
 			return letter
 		}
 		return '-'
-	}, siteName(address))
+	}, name)
 	if letters := []rune(name); len(letters) > longestReportName {
 		name = string(letters[:longestReportName])
 	}
@@ -477,6 +570,8 @@ type ReportSiteStatus struct {
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Language string `json:"language"`
+	// ClientID is empty for a site that belongs to nobody.
+	ClientID string `json:"client_id,omitempty"`
 	// Known means that the site is still on the list.
 	Known         bool      `json:"known"`
 	Checks        int       `json:"checks"`
@@ -534,8 +629,9 @@ func (r *Reports) siteStatusesLocked(sites []SiteMonth) []ReportSiteStatus {
 	statuses := make([]ReportSiteStatus, len(sites))
 	for index, site := range sites {
 		_, err := r.repo.store.Get(site.ID)
+		client, _ := r.clientOf(site)
 		statuses[index] = ReportSiteStatus{
-			ID: site.ID, URL: site.URL, Known: err == nil, Language: languageFor(r.languageOf(site), r.settings.Language).Code,
+			ID: site.ID, URL: site.URL, ClientID: client.ID, Known: err == nil, Language: languageFor(r.languageOf(site), r.settings.Language).Code,
 			Checks: site.Checks, Failed: site.Failed, UptimePercent: site.stats().UptimePercent, Outages: len(site.Outages), SentAt: site.SentAt,
 		}
 	}

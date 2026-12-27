@@ -12,6 +12,7 @@ import { load as loadSite, siteView } from './site.js';
 import { load as loadIncidents, incidentsView } from './incidents.js';
 import { reportView } from './report.js';
 import { load as loadReports, monthlyView } from './monthly.js';
+import { clients, clientsView, openClient } from './clients.js';
 
 const VISIBLE_REFRESH = 15_000;
 const HIDDEN_REFRESH = 60_000;
@@ -47,6 +48,7 @@ function view() {
   if (state.phase === 'login') return loginView(enter);
   const { name, id } = route();
   if (name === 'site') return siteView(id, navigate);
+  if (name === 'clients') return clientsView();
   if (name === 'incidents') return incidentsView();
   if (name === 'report') return reportView(location.search);
   if (name === 'reports') return monthlyView();
@@ -56,7 +58,7 @@ function view() {
 function render() {
   patch(document.getElementById('app'), view());
   const troubled = state.phase === 'ready' ? (state.overview?.items || []).filter((item) => statusOf(item) === 'down') : [];
-  const titles = { sites: 'Sites', site: 'Site', incidents: 'Incidents', report: 'Report', reports: 'Monthly reports' };
+  const titles = { sites: 'Sites', site: 'Site', clients: 'Clients', incidents: 'Incidents', report: 'Report', reports: 'Monthly reports' };
   const here = route();
   const site = here.name === 'site' && state.overview?.items.find((item) => item.monitor.id === here.id);
   const section = state.phase === 'login' ? 'Sign in' : site ? format.siteName(site.monitor.url) : titles[here.name];
@@ -97,7 +99,7 @@ onLeave(async () => {
   try {
     await api.signOut();
   } finally {
-    Object.assign(state, { phase: 'login', sessionEnded: false, overview: null, overviewAt: null, recentIncidents: [], day: null, latest: null });
+    Object.assign(state, { phase: 'login', sessionEnded: false, overview: null, overviewAt: null, recentIncidents: [], clients: null, day: null, latest: null });
     history.replaceState(null, '', '/');
     changed();
   }
@@ -109,7 +111,10 @@ setTools(() => [
   hasCopies() ? h('button', { type: 'button', class: 'link', onClick: openData }, 'Your data') : null,
   canBeWatched() ? h('button', { type: 'button', class: 'link', onClick: openWatch }, 'Watch this server') : null,
 ]);
-setTopAction(() => (state.overview?.items.length ? h('button', { type: 'button', class: 'button', onClick: openAdd }, 'Add sites') : null));
+setTopAction(() => {
+  if (route().name === 'clients') return clients().length ? h('button', { type: 'button', class: 'button', onClick: () => openClient() }, 'Add a client') : null;
+  return state.overview?.items.length ? h('button', { type: 'button', class: 'button', onClick: openAdd }, 'Add sites') : null;
+});
 
 document.addEventListener('click', (event) => {
   const link = event.target.closest?.('a[href^="/"]');

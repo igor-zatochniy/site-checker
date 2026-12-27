@@ -14,6 +14,8 @@ tags:
   - name: Incidents
   - name: Overview
     description: Many monitors at once, for dashboards and reports.
+  - name: Clients
+    description: Monitors that belong together, with one monthly report.
   - name: Session
     description: Browser sessions for the panel. API clients should send the API key instead.
 paths:
@@ -572,13 +574,150 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PanelSettings"
+  /api/v1/clients:
+    get:
+      tags: [Clients]
+      summary: List the clients
+      description: A client has some of the monitors and gets one monthly report about all of them. Works with `STORAGE_TYPE=file`.
+      operationId: listClients
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation keeps its data in PostgreSQL and has no clients
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Clients by name
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Client"
+    post:
+      tags: [Clients]
+      summary: Add a client
+      description: The monitors get the language of the client. A monitor has one client, so it leaves the one that it had before.
+      operationId: createClient
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientInput"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: There is a client with this name already, or this installation keeps its data in PostgreSQL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The name, a monitor, or another value is not valid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "201":
+          description: The new client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Client"
+  /api/v1/clients/{id}:
+    put:
+      tags: [Clients]
+      summary: Change a client
+      description: Replaces everything that the client had.
+      operationId: changeClient
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClientInput"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: There is no such client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: There is another client with this name, or this installation keeps its data in PostgreSQL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The name, a monitor, or another value is not valid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: The changed client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Client"
+    delete:
+      tags: [Clients]
+      summary: Delete a client
+      description: The monitors and their history stay.
+      operationId: deleteClient
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: There is no such client
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: This installation keeps its data in PostgreSQL and has no clients
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "204":
+          description: The client is gone
   /api/v1/reports:
     get:
       tags: [Overview]
       summary: List the monthly reports
       description: >-
-        Site Checker makes a report about every monitor soon after the end of a
-        month and keeps the reports of 12 months. The present month comes first
+        Site Checker makes the reports soon after the end of a month and keeps
+        those of 12 months. A client gets one report about all monitors, and a
+        monitor without a client has a report of its own. The present month comes first
         and is not over yet. Works with `STORAGE_TYPE=file`.
       operationId: listMonthlyReports
       responses:
@@ -749,17 +888,17 @@ paths:
           required: true
           schema:
             type: string
-            pattern: '^\d{4}-\d{2}$'
+            pattern: '^(\d{4}-\d{2}|current)$'
             example: 2026-12
         - name: id
           in: path
           required: true
-          description: ID of the monitor. It also works for a deleted one.
+          description: ID of a client, or of a monitor. It also works for a deleted monitor.
           schema:
             type: string
         - name: language
           in: query
-          description: Another language than the one of the monitor.
+          description: Another language than the one of the client.
           schema:
             type: string
             enum: [en, uk, ru, de]
@@ -769,7 +908,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
-          description: There is no report about this monitor for this month
+          description: There is no report about this client or monitor for this month
           content:
             application/json:
               schema:
@@ -781,7 +920,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
         "200":
-          description: The report on one page
+          description: The report, with one page for each monitor and one about all of them if there are several
           content:
             application/pdf:
               schema:
@@ -798,19 +937,19 @@ paths:
           required: true
           schema:
             type: string
-            pattern: '^\d{4}-\d{2}$'
+            pattern: '^(\d{4}-\d{2}|current)$'
             example: 2026-12
         - name: id
           in: path
           required: true
-          description: ID of the monitor. It also works for a deleted one.
+          description: ID of a client, or of a monitor. It also works for a deleted monitor.
           schema:
             type: string
       responses:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
-          description: There is no report about this monitor for this month
+          description: There is no report about this client or monitor for this month
           content:
             application/json:
               schema:
@@ -1368,7 +1507,7 @@ components:
     ClientLanguage:
       type: string
       enum: ["", en, uk, ru, de]
-      description: Language of the notes and reports about this site. Empty until somebody chooses one.
+      description: Language of the notes and reports. Empty until somebody chooses one. For a monitor of a client, a change counts for the client and all its monitors.
     CheckRecord:
       type: object
       required: [id, monitor_id, status_code, latency_ms, success, checked_at]
@@ -1776,6 +1915,63 @@ components:
             error:
               type: string
               description: Why the last signal did not go out.
+    Client:
+      type: object
+      required: [id, name, language, site_ids, send, without, created_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+          maxLength: 60
+          description: On the report and in the panel. Two clients cannot have the same name.
+        language:
+          $ref: "#/components/schemas/ClientLanguage"
+        site_ids:
+          type: array
+          items:
+            type: string
+          description: IDs of the monitors.
+        send:
+          type: boolean
+          description: Send the monthly report to Telegram with the others.
+        without:
+          type: array
+          items:
+            type: string
+            enum: [speed, days, outages]
+          description: Parts that the report leaves out.
+        created_at:
+          type: string
+          format: date-time
+    ClientInput:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 60
+          description: On the report and in the panel. Two clients cannot have the same name.
+        language:
+          $ref: "#/components/schemas/ClientLanguage"
+        site_ids:
+          type: array
+          items:
+            type: string
+          description: IDs of the monitors.
+        send:
+          type: boolean
+          description: Send the monthly report to Telegram with the others.
+        without:
+          type: array
+          items:
+            type: string
+            enum: [speed, days, outages]
+          description: Parts that the report leaves out.
+        interval_seconds:
+          type: integer
+          description: How often all monitors of the client are checked, from 30 to 86400. Without it, or with 0, each of them stays as it is.
     MonthlyReports:
       type: object
       required: [send, language, name, signed, telegram, next_at, months]
@@ -1827,6 +2023,9 @@ components:
                     language:
                       type: string
                       enum: [en, uk, ru, de]
+                    client_id:
+                      type: string
+                      description: The client that the monitor belongs to, if any. The monitors of a client share a report.
                     known:
                       type: boolean
                       description: Whether the monitor still exists.

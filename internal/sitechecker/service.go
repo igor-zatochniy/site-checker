@@ -16,6 +16,7 @@ type MonitorService struct {
 	connection  *InternetConnection
 	opinion     *SecondOpinion
 	absences    *AbsenceLog
+	clients     *Clients
 	logger      *slog.Logger
 }
 
@@ -74,6 +75,16 @@ func (s *MonitorService) Get(ctx context.Context, id string) (Monitor, error) {
 }
 
 func (s *MonitorService) Update(ctx context.Context, id string, patch MonitorPatch) (Monitor, error) {
+	monitor, err := s.update(ctx, id, patch)
+	if err == nil && patch.ClientLanguage != nil && s.clients != nil {
+		if err := s.clients.Speak(ctx, id, monitor.ClientLanguage); err != nil {
+			s.logger.Error("The client keeps the language from before", "error", err)
+		}
+	}
+	return monitor, err
+}
+
+func (s *MonitorService) update(ctx context.Context, id string, patch MonitorPatch) (Monitor, error) {
 	monitor, err := s.repo.Update(ctx, id, patch)
 	if err != nil {
 		return Monitor{}, err

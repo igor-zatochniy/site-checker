@@ -220,7 +220,7 @@ func TestReportInEveryLanguage(t *testing.T) {
 		},
 	} {
 		for index, site := range []SiteMonth{sampleMonth(zone, 0), single, part} {
-			file := monthlyReport(site, languageOf(code), ReportLook{Signed: true}, zone)
+			file := monthlyReport(clientReport{Sites: []SiteMonth{site}}, languageOf(code), ReportLook{Signed: true}, zone)
 			checkPDF(t, file)
 			lines := strings.Split(textOfPDF(t, file), "\n")
 			for _, want := range wants[index] {
@@ -240,7 +240,7 @@ func TestReportStaysOnItsPage(t *testing.T) {
 	site.Outages[22].To, site.Outages[22].Open = site.To, true
 	logo := image.NewNRGBA(image.Rect(0, 0, 100, 100))
 	for _, language := range clientLanguages {
-		file := monthlyReport(site, language, ReportLook{Logo: logo, Name: strings.Repeat("Щ", longestReportName)}, zone)
+		file := monthlyReport(clientReport{Sites: []SiteMonth{site}}, language, ReportLook{Logo: logo, Name: strings.Repeat("Щ", longestReportName)}, zone)
 		checkPDF(t, file)
 		text := textOfPDF(t, file)
 		if strings.Contains(text, language.report().signature) || !strings.Contains(text, language.report().notOver) {
@@ -261,16 +261,19 @@ type reportPost struct {
 
 type reportTest struct {
 	*reportStory
-	dir    string
-	posts  []reportPost
-	refuse func(post reportPost) int
-	sender *TelegramSender
+	dir     string
+	clients *Clients
+	posts   []reportPost
+	refuse  func(post reportPost) int
+	sender  *TelegramSender
 }
 
 func newReportTest(t *testing.T) *reportTest {
 	t.Helper()
 	dir := t.TempDir()
 	test := &reportTest{reportStory: &reportStory{repo: openTestFileRepository(t, dir), zone: kyiv(t)}, dir: dir}
+	logger := slog.New(slog.DiscardHandler)
+	test.clients = NewClients(dir, NewMonitorService(test.repo, nil, NewMetrics("test", "test", "test", 0), AlertPolicy{}, logger), test.repo, logger)
 	test.sender = newTestTelegramSender(t, func(w http.ResponseWriter, r *http.Request) {
 		post := reportPost{method: r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]}
 		if post.method == "sendDocument" {
@@ -304,7 +307,7 @@ func newReportTest(t *testing.T) *reportTest {
 }
 
 func (r *reportTest) open() *Reports {
-	reports := NewReports(r.dir, r.repo, func() AlertPolicy { return AlertPolicy{FailureThreshold: 2} }, func() *TelegramSender { return r.sender }, slog.New(slog.DiscardHandler))
+	reports := NewReports(r.dir, r.repo, r.clients, func() AlertPolicy { return AlertPolicy{FailureThreshold: 2} }, func() *TelegramSender { return r.sender }, slog.New(slog.DiscardHandler))
 	reports.zone, reports.pause = r.zone, 0
 	return reports
 }
@@ -358,7 +361,7 @@ func TestReportsGoOutOnTheFirst(t *testing.T) {
 	if sent := test.sent(); !slices.Equal(sent, []string{"sendMessage", "1.1.1.1-blog-2026-12.pdf", "1.1.1.1-shop-2026-12.pdf"}) {
 		t.Fatalf("sent = %v", sent)
 	}
-	if text := test.posts[0].caption; text != "<b>Client reports for December 2026</b>\nHere are the reports of 2 sites. Forward each file to its client." {
+	if text := test.posts[0].caption; text != "<b>Client reports for December 2026</b>\nHere are 2 reports. Forward each file to its client." {
 		t.Fatalf("message = %q", text)
 	}
 	if post := test.posts[1]; post.silent != "true" || post.caption != "Звіт про сайт: 1.1.1.1/blog, грудень 2026\n\nВаш сайт працював без збоїв.\nДоступність сайту: 100%. Середній час відповіді: 300 мс." {
@@ -604,7 +607,7 @@ func TestReportSettings(t *testing.T) {
 			t.Errorf("%s: error = %v", name, err)
 		}
 	}
-	if got := reportName("https://магазин.укр/чай?a=1&b=2", "2026-12"); got != "магазин.укр-чай-a-1-b-2-2026-12.pdf" {
+	if got := reportName("магазин.укр/чай?a=1&b=2", "2026-12"); got != "магазин.укр-чай-a-1-b-2-2026-12.pdf" {
 		t.Errorf("name = %q", got)
 	}
 }
@@ -708,7 +711,7 @@ func TestReportsMoveWithTheData(t *testing.T) {
 	zone := kyiv(t)
 	install := func(desktop bool) *testInstallation {
 		installation := openTestInstallation(t, t.TempDir(), desktop)
-		installation.reports = NewReports(installation.dir, installation.repo, func() AlertPolicy { return AlertPolicy{} }, func() *TelegramSender { return nil }, slog.New(slog.DiscardHandler))
+		installation.reports = NewReports(installation.dir, installation.repo, installation.clients, func() AlertPolicy { return AlertPolicy{} }, func() *TelegramSender { return nil }, slog.New(slog.DiscardHandler))
 		installation.reports.zone = zone
 		return installation
 	}

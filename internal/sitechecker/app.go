@@ -148,10 +148,12 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 			heartbeat = NewHeartbeat(filepath.Join(cfg.DataDir, settingsFileName), policy, alertClient, cfg.UserAgent, repo.ChecksInTime, logger)
 			api.SetHeartbeat(heartbeat)
 		}
-		reports = NewReports(cfg.DataDir, repo, func() AlertPolicy { return *service.alertPolicy.Load() }, api.telegramSender, logger)
+		clients := NewClients(cfg.DataDir, service, repo, logger)
+		api.SetClients(clients)
+		reports = NewReports(cfg.DataDir, repo, clients, func() AlertPolicy { return *service.alertPolicy.Load() }, api.telegramSender, logger)
 		api.SetReports(reports)
 		keeper := &DataKeeper{
-			repo: repo, service: service, absences: absences, alerts: alertSettings, heartbeat: heartbeat, reports: reports,
+			repo: repo, service: service, absences: absences, alerts: alertSettings, heartbeat: heartbeat, reports: reports, clients: clients,
 			desktop: cfg.Desktop, version: version, logger: logger,
 		}
 		if cfg.DailyCopies {

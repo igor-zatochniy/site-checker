@@ -101,7 +101,7 @@ func TestPDFPage(t *testing.T) {
 	page.picture(picture, 40, 130, 30, 20)
 	page.link("https://example.com/a(b)\n?q=ї", 40, 100, 50, 20)
 	draw := func() []byte {
-		return pdfDocument(page, "Звіт (1)", "Їжак", "uk", time.Date(2026, 12, 31, 22, 0, 0, 0, time.UTC))
+		return pdfDocument([]*pdfPage{page}, "Звіт (1)", "Їжак", "uk", time.Date(2026, 12, 31, 22, 0, 0, 0, time.UTC))
 	}
 	file := draw()
 	checkPDF(t, file)

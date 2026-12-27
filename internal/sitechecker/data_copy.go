@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 )
@@ -37,7 +38,7 @@ const (
 var (
 	errNewerCopy     = errors.New("a newer version of Site Checker made this copy, install that version first")
 	errCopyBusy      = errors.New("another copy is being made or loaded, try again in a minute")
-	importedNames    = []string{stateBackupFileName, stateFileName, settingsFileName, absenceFileName, reportsFolder, checksFolder}
+	importedNames    = []string{stateBackupFileName, stateFileName, settingsFileName, absenceFileName, clientsFileName, reportsFolder, checksFolder}
 	copiedReportName = regexp.MustCompile(`^` + reportsFolder + `/\d{4}-\d{2}\.json$`)
 	copiedChecksName = regexp.MustCompile(`^` + checksFolder + `/\d{4}-\d{2}-\d{2}\` + journalExtension + `$`)
 )
@@ -59,6 +60,7 @@ type DataKeeper struct {
 	alerts       *AlertSettings
 	heartbeat    *Heartbeat
 	reports      *Reports
+	clients      *Clients
 	desktop      bool
 	version      string
 	logger       *slog.Logger
@@ -101,7 +103,7 @@ func (k *DataKeeper) Write(to io.Writer, password, serverSettings string, now ti
 			return err
 		}
 	}
-	names := []string{settingsFileName, absenceFileName}
+	names := []string{settingsFileName, absenceFileName, clientsFileName}
 	reports, err := filepath.Glob(filepath.Join(k.repo.dir, reportsFolder, "????-??.json"))
 	if err != nil {
 		return err
@@ -193,7 +195,7 @@ func unpackCopy(from io.Reader, password, dir string) (CopyAbout, error) {
 
 func copiedName(name string) bool {
 	switch name {
-	case copyAboutName, stateFileName, settingsFileName, absenceFileName, serverCopyName:
+	case copyAboutName, stateFileName, settingsFileName, absenceFileName, clientsFileName, serverCopyName:
 		return true
 	}
 	return copiedChecksName.MatchString(name) || copiedReportName.MatchString(name)
@@ -320,6 +322,10 @@ func (k *DataKeeper) exchange(staging string, store *MonitorStore) (map[string]M
 		k.reports.mu.Lock()
 		defer k.reports.mu.Unlock()
 	}
+	if k.clients != nil {
+		k.clients.mu.Lock()
+		defer k.clients.mu.Unlock()
+	}
 	k.absences.mu.Lock()
 	defer k.absences.mu.Unlock()
 	k.repo.disk.Lock()
@@ -336,16 +342,20 @@ func (k *DataKeeper) exchange(staging string, store *MonitorStore) (map[string]M
 	if err := os.RemoveAll(before); err != nil {
 		return nil, fmt.Errorf("remove the data from before the last import: %w", err)
 	}
+	brought := importedNamesIn(staging)
 	if err := os.Rename(staging, filepath.Join(dir, importReadyFolder)); err != nil {
 		return nil, fmt.Errorf("prepare the copy: %w", err)
 	}
 	if err := finishImport(dir); err != nil {
-		if undoErr := undoImport(dir); undoErr != nil {
+		if undoErr := undoImport(dir, brought); undoErr != nil {
 			k.logger.Error("The data from before the import is not back in place", "error", undoErr)
 		}
 		return nil, err
 	}
 	previous := k.repo.store.replaceWith(store)
+	if k.clients != nil {
+		k.clients.reloadLocked()
+	}
 	k.absences.openLocked(k.repo.Watching(), k.repo.AbsencesFromChecks, time.Now())
 	return previous, nil
 }
@@ -416,9 +426,18 @@ func finishImport(dir string) error {
 	return os.RemoveAll(ready)
 }
 
+// importedNamesIn lists what a copy has. An older program had no clients and no
+// reports, and those that are here stay then.
+func importedNamesIn(dir string) []string {
+	return slices.DeleteFunc(slices.Clone(importedNames), func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return errors.Is(err, fs.ErrNotExist)
+	})
+}
+
 // undoImport brings the old files back if the new ones did not get into place
 // while the program runs.
-func undoImport(dir string) error {
+func undoImport(dir string, brought []string) error {
 	ready, before := filepath.Join(dir, importReadyFolder), filepath.Join(dir, beforeImportFolder)
 	missing := func(name string) bool {
 		_, err := os.Stat(name)
@@ -426,7 +445,7 @@ func undoImport(dir string) error {
 	}
 	for _, name := range importedNames {
 		present, old := filepath.Join(dir, name), filepath.Join(before, name)
-		moved := name != stateBackupFileName && missing(filepath.Join(ready, name))
+		moved := slices.Contains(brought, name) && missing(filepath.Join(ready, name))
 		if missing(old) && !moved {
 			continue
 		}

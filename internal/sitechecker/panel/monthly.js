@@ -1,12 +1,14 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { changed, state } from './store.js';
+import { changed, refresh, state } from './store.js';
 import { icons, say, shell } from './parts.js';
 import { openAlerts, remedy } from './alerts.js';
 import { LANGUAGE_NAMES, LANGUAGES } from './languages.js';
+import { clients } from './clients.js';
 
-// Reports that send themselves: one PDF for each site on the first of a month.
+// Reports that send themselves: one PDF for each client on the first of a month.
+// A site that belongs to nobody has a PDF of its own.
 
 const LARGEST_LOGO = 5 * 1024 * 1024;
 
@@ -14,7 +16,7 @@ const monthly = {
   data: null, failed: false, version: 0,
   // What a person typed as a name and did not save yet.
   name: null, nameError: '', logoError: '', logoBusy: false,
-  sending: new Set(), // "month/site"
+  sending: new Set(), // "month/report"
 };
 
 export const hasReports = () => Boolean(state.settings?.reports);
@@ -90,16 +92,16 @@ async function changeLogo(file) {
   changed();
 }
 
-async function sendNow(month, site) {
-  const key = `${month}/${site.id}`;
+async function sendNow(month, report) {
+  const key = `${month}/${report.id}`;
   if (monthly.sending.has(key)) return;
   monthly.sending.add(key);
   changed();
   try {
-    const data = await api.sendReport(month, site.id);
+    const data = await api.sendReport(month, report.id);
     monthly.version++;
     take(data);
-    say(`The report of ${format.siteName(site.url)} is in Telegram.`);
+    say(`The report of ${report.name} is in Telegram.`);
   } catch (error) {
     say(error.code === 'report_not_sent' ? `The report did not arrive. ${remedy(error.message)}` : explain(error, 'The report was not sent. Try again.'));
   }
@@ -107,10 +109,12 @@ async function sendNow(month, site) {
   changed();
 }
 
-async function speak(site, code) {
+// The language of one site counts for all sites of its client.
+async function speak(report, code) {
   try {
-    await api.change(site.id, { client_language: code });
-    say(`The reports of ${format.siteName(site.url)} are in ${LANGUAGE_NAMES[code]} now.`);
+    await api.change(report.sites.find((site) => site.known).id, { client_language: code });
+    say(`The reports of ${report.name} are in ${LANGUAGE_NAMES[code]} now.`);
+    refresh();
   } catch {
     say('The language was not saved. Try again.');
   }
@@ -153,7 +157,7 @@ function languageField(data) {
   return h('fieldset', { class: 'field' }, h('legend', {}, 'Usual language'),
     h('div', { class: 'choices is-languages' }, LANGUAGES.map(({ code, name }) => h('label', { class: 'choice', key: code },
       h('input', { type: 'radio', name: 'usual-language', checked: data.language === code, onChange: () => choose({ language: code }) }), h('span', { lang: code }, name)))),
-    h('span', { class: 'hint' }, 'In the list you choose another one for a site.'));
+    h('span', { class: 'hint' }, 'In the list you choose another one for a client.'));
 }
 
 const settings = (data) => h('aside', { class: 'panel report-controls is-long', 'aria-label': 'Settings of the reports' },
@@ -166,35 +170,60 @@ const settings = (data) => h('aside', { class: 'panel report-controls is-long', 
 const monthDate = (month, later = 0) => new Date(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 + later, 1);
 const monthName = (month) => format.fullDay(monthDate(month)).replace(/^\d+ /, '');
 
-function languagePicker(site) {
-  return h('select', { 'aria-label': `Language for the client of ${format.siteName(site.url)}`, onChange: (event) => speak(site, event.target.value) },
-    LANGUAGES.map(({ code, name }) => h('option', { value: code, lang: code, selected: site.language === code }, name)));
+// One line for each file: a client with all sites, or a site on its own.
+function reportsOf(sites) {
+  const reports = new Map();
+  for (const site of sites) {
+    const client = clients().find(({ id }) => id === site.client_id);
+    const id = client?.id || site.id;
+    if (!reports.has(id)) reports.set(id, { id, client, name: client?.name || format.siteName(site.url), language: site.language, sites: [] });
+    reports.get(id).sites.push(site);
+  }
+  return [...reports.values()];
 }
 
-function siteRow(data, month, site, current) {
-  const name = format.siteName(site.url);
-  const busy = monthly.sending.has(`${month}/${site.id}`);
-  const uptime = format.percent({ checks_total: site.checks, failed_checks: site.failed, uptime_percent: site.uptime_percent });
-  const sentAt = format.time(site.sent_at);
-  return h('tr', { key: site.id },
-    h('th', { scope: 'row', class: 'm-site' }, name),
-    h('td', { class: 'm-language' }, site.known && current ? languagePicker(site) : LANGUAGES.find(({ code }) => code === site.language)?.name),
-    h('td', { class: 'm-uptime' }, `${uptime}${site.outages ? `, ${format.plural(site.outages, 'outage')}` : ''}`),
+const isSent = ({ sites }) => sites.every((site) => site.sent_at);
+const lastSent = (sites) => format.time(sites.map((site) => site.sent_at).sort().at(-1));
+
+function languagePicker(report) {
+  return h('select', { 'aria-label': `Language for ${report.client ? '' : 'the client of '}${report.name}`, onChange: (event) => speak(report, event.target.value) },
+    LANGUAGES.map(({ code, name }) => h('option', { value: code, lang: code, selected: report.language === code }, name)));
+}
+
+// Every site counts the same, as in the report itself.
+function uptimeOf(sites) {
+  const sum = (field) => sites.reduce((total, site) => total + site[field], 0);
+  const outages = sum('outages');
+  return `${format.percent({ checks_total: sum('checks'), failed_checks: sum('failed'), uptime_percent: sum('uptime_percent') / sites.length })}${outages ? `, ${format.plural(outages, 'outage')}` : ''}`;
+}
+
+function reportRow(data, month, report, current) {
+  const { client, name, sites } = report;
+  const busy = monthly.sending.has(`${month}/${report.id}`);
+  const sentAt = isSent(report) ? lastSent(sites) : null;
+  const names = sites.map((site) => format.siteName(site.url));
+  return h('tr', { key: report.id },
+    h('th', { scope: 'row', class: 'm-site' }, name,
+      client && (sites.length > 1 || names[0].replace(/^www\./, '') !== name) ? h('span', { class: 'm-sites' }, names.join(', ')) : null,
+      data.send && client && !client.send ? h('span', { class: 'm-sites' }, 'Does not go out on the 1st') : null),
+    h('td', { class: 'm-language' }, current && sites.some((site) => site.known) ? languagePicker(report) : LANGUAGES.find(({ code }) => code === report.language)?.name),
+    h('td', { class: 'm-uptime' }, uptimeOf(sites)),
     h('td', { class: 'm-act' },
-      h('a', { class: 'text-button', href: `/api/v1/reports/${month}/${encodeURIComponent(site.id)}`, target: '_blank', rel: 'noopener', 'aria-label': `Open the PDF of ${name}` }, 'Open'),
-      data.telegram ? h('button', { type: 'button', class: 'text-button', disabled: busy, 'aria-label': `Send the report of ${name} to Telegram`, title: sentAt ? `Sent ${format.when(sentAt)}` : null, onClick: () => sendNow(month, site) },
+      h('a', { class: 'text-button', href: `/api/v1/reports/${month}/${encodeURIComponent(report.id)}`, target: '_blank', rel: 'noopener', 'aria-label': `Open the PDF of ${name}` }, 'Open'),
+      data.telegram ? h('button', { type: 'button', class: 'text-button', disabled: busy, 'aria-label': `Send the report of ${name} to Telegram`, title: sentAt ? `Sent ${format.when(sentAt)}` : null, onClick: () => sendNow(month, report) },
         busy ? 'Sending' : sentAt ? [icons.done(), ' Send again'] : 'Send') : null));
 }
 
 const table = (data, { month, sites, current }) => h('table', { class: 'plain monthly' },
-  h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Site'), h('th', { scope: 'col' }, 'Language'), h('th', { scope: 'col' }, 'Uptime'), h('th', { scope: 'col' }, h('span', { class: 'visually-hidden' }, 'Report')))),
-  h('tbody', {}, sites.map((site) => siteRow(data, month, site, current))));
+  h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, clients().length ? 'Client or site' : 'Site'), h('th', { scope: 'col' }, 'Language'), h('th', { scope: 'col' }, 'Uptime'), h('th', { scope: 'col' }, h('span', { class: 'visually-hidden' }, 'Report')))),
+  h('tbody', {}, reportsOf(sites).sort((a, b) => a.name.localeCompare(b.name)).map((report) => reportRow(data, month, report, current))));
 
 function sentNote(data, { sites }) {
-  const sent = sites.filter((site) => site.sent_at).length;
-  if (sent === sites.length) return `All of them went to Telegram ${format.when(format.time(sites.map((site) => site.sent_at).sort().at(-1)))}.`;
-  if (sent) return `${sent} of ${sites.length} went to Telegram.`;
-  return 'They did not go to Telegram.';
+  const reports = reportsOf(sites);
+  const sent = reports.filter(isSent);
+  if (!sent.length) return 'They did not go to Telegram.';
+  if (sent.length === reports.length) return `All of them went to Telegram ${format.when(lastSent(sites))}.`;
+  return `${sent.length} of ${reports.length} went to Telegram.`;
 }
 
 function archive(data) {
@@ -205,7 +234,7 @@ function archive(data) {
       h('p', { class: 'hint' }, `This is how the reports look today. The finished ones are ready on ${format.day(monthDate(present.month, 1))}.`), table(data, present)) : null,
     last ? h('section', { class: 'month-part' }, h('h2', {}, monthName(last.month)), h('p', { class: 'hint' }, sentNote(data, last)), table(data, last)) : null,
     older.map((month) => h('details', { class: 'month-part', key: month.month }, h('summary', {}, monthName(month.month)), h('p', { class: 'hint' }, sentNote(data, month)), table(data, month))),
-    h('p', { class: 'hint month-part' }, 'The reports of a year stay here. For a week, for several sites in one report, or with your own words, ', h('a', { href: '/report' }, 'make a report by hand'), '.'));
+    h('p', { class: 'hint month-part' }, clients().length ? null : ['A client has several sites? ', h('a', { href: '/clients' }, 'Put them together'), ', and they get one report. '], 'The reports of a year stay here. For a week, or with your own words, ', h('a', { href: '/report' }, 'make a report by hand'), '.'));
 }
 
 export function monthlyView() {
@@ -224,6 +253,6 @@ export function monthlyHint() {
   const { send } = state.settings.reports;
   return h('aside', { class: 'offer', 'aria-label': 'Monthly reports' },
     h('div', {}, h('strong', {}, send ? 'The monthly reports send themselves' : 'Reports that send themselves'),
-      h('p', {}, send ? 'On the 1st, a PDF about every site comes to Telegram. The reports of a year are in the archive.' : 'On the 1st of each month, a PDF about every site comes to Telegram, with your logo and in the language of the client.')),
+      h('p', {}, send ? 'On the 1st, a PDF for every client comes to Telegram. The reports of a year are in the archive.' : 'On the 1st of each month, a PDF for every client comes to Telegram, with your logo and in their language.')),
     h('div', { class: 'offer-actions' }, h('a', { class: 'button', href: '/reports' }, send ? 'Open the archive' : 'Set them up')));
 }

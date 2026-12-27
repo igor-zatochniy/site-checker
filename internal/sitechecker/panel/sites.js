@@ -9,10 +9,11 @@ import { openNote } from './note.js';
 import { hasCopies, openData } from './data.js';
 import { troubles } from './trouble.js';
 import { fromElsewhere } from './places.js';
+import { clients, groupSites, groupsSites, hasClients, openClient, ownerOf, summary } from './clients.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
-const ORDER = { down: 0, failing: 1, new: 2, up: 3, paused: 4 };
+export const ORDER = { down: 0, failing: 1, new: 2, up: 3, paused: 4 };
 export const LABELS = { down: 'Down', failing: 'Failing', new: 'Checking', up: 'Up', paused: 'Paused' };
 const GROUPS = [['all', 'All'], ['down', 'Down'], ['up', 'Up'], ['paused', 'Paused']];
 const inGroup = (status, group) => group === 'all' || group === status || (group === 'down' && status === 'failing') || (group === 'up' && status === 'new');
@@ -62,7 +63,7 @@ function visible(all) {
   const query = list.query.trim().toLowerCase();
   const value = COLUMNS[list.sort];
   return all
-    .filter((row) => inGroup(row.status, list.filter) && (!query || row.name.toLowerCase().includes(query)))
+    .filter((row) => inGroup(row.status, list.filter) && (!query || row.name.toLowerCase().includes(query) || ownerOf(row.id)?.name.toLowerCase().includes(query)))
     .sort((a, b) => {
       const [x, y] = [value(a), value(b)];
       return ((x > y) - (x < y)) * list.direction || a.name.localeCompare(b.name);
@@ -74,7 +75,7 @@ function cause(row) {
   return format.reason(monitor.last_error || incident?.last_error, monitor.last_status_code, monitor.timeout_seconds);
 }
 
-function answer(row) {
+export function answer(row) {
   if (row.busy) return 'Checking';
   if (row.status === 'paused') return 'Not checked';
   if (row.status === 'new') return row.recent_checks.length ? 'Waiting' : 'First check';
@@ -404,8 +405,27 @@ function table(all, shown) {
       sortButton('uptime', `Uptime, ${state.overview.window_days} days`, 'c-uptime'),
       everyShown ? h('th', { scope: 'col', role: 'columnheader', class: 'c-every' }, 'Every') : null,
       h('td', { role: 'columnheader', class: 'c-act' }, hidden('Action')))),
-    h('tbody', { role: 'rowgroup' }, shown.map((row) => tableRow(row, everyShown))));
+    h('tbody', { role: 'rowgroup' }, !groupsSites() ? shown.map((row) => tableRow(row, everyShown))
+      : byClient(shown).map(({ client, sites }) => [groupRow(client, sites, everyShown), sites.map((row) => tableRow(row, everyShown))])));
 }
+
+// The client whose site comes first in the chosen order comes first as well, so
+// an outage is still at the top. Sites without a client are at the end.
+function byClient(shown) {
+  const groups = new Map();
+  for (const row of shown) {
+    const client = ownerOf(row.id);
+    if (!groups.has(client?.id)) groups.set(client?.id, { client, sites: [] });
+    groups.get(client?.id).sites.push(row);
+  }
+  const trouble = ({ client, sites }) => !client && !sites.some((row) => row.status === 'down');
+  return [...groups.values()].sort((a, b) => trouble(a) - trouble(b));
+}
+
+const groupRow = (client, sites, everyShown) => h('tr', { role: 'row', key: `client-${client?.id}`, class: 'row-client' },
+  h('th', { scope: 'rowgroup', role: 'rowheader', colspan: everyShown ? 8 : 7 },
+    h('div', {}, client ? h('button', { type: 'button', class: 'client-name', title: 'Edit', onClick: () => openClient(client) }, client.name) : h('span', { class: 'client-name' }, 'Without a client'),
+      client && sites.length > 1 ? summary(sites) : null)));
 
 // A column that says the same in every row says it once, under the table.
 const sameRhythm = (all) => new Set(all.map((row) => row.monitor.interval_seconds)).size === 1;
@@ -437,6 +457,7 @@ function bulk(all) {
     allPaused ? null : h('button', { type: 'button', class: 'button small', onClick: () => { list.picked.clear(); check(picked.filter((row) => row.status !== 'paused')); } }, 'Check now'),
     h('button', { type: 'button', class: 'button small quiet', onClick: () => setEnabled(picked.filter((row) => (row.status === 'paused') === allPaused), allPaused) }, allPaused ? 'Resume' : 'Pause'),
     h('a', { class: 'button small quiet', href: `/report?sites=${picked.map((row) => row.id).join(',')}`, onClick: () => list.picked.clear() }, 'Report'),
+    hasClients() ? h('button', { type: 'button', class: 'button small quiet', onClick: () => { const ids = picked.map((row) => row.id); list.picked.clear(); changed(); openClient(null, { site_ids: ids }); } }, 'Make a client') : null,
     h('button', { type: 'button', class: 'button small ghost', onClick: () => { list.picked.clear(); changed(); } }, 'Clear'));
 }
 
@@ -458,9 +479,10 @@ export function sitesView() {
     computerQuestion(),
     h('div', { class: 'tools', key: 'tools' },
       h('div', { class: 'chips', role: 'group', 'aria-label': 'Show' }, groups.map(([id, label, total]) =>
-        h('button', { type: 'button', class: 'chip', 'aria-pressed': String(list.filter === id), onClick: () => { list.filter = id; changed(); } }, `${label} ${format.number(total)}`))),
+        h('button', { type: 'button', class: 'chip', 'aria-pressed': String(list.filter === id), onClick: () => { list.filter = id; changed(); } }, `${label} ${format.number(total)}`)),
+        clients().length ? h('button', { type: 'button', class: 'chip chip-apart', 'aria-pressed': String(groupsSites()), onClick: () => groupSites(!groupsSites()) }, 'By client') : null),
       all.length > 7 ? h('div', { class: 'find' }, h('label', { for: 'find', class: 'visually-hidden' }, 'Find a site'),
-        h('input', { id: 'find', type: 'search', placeholder: 'Find a site', value: list.query, onInput: (event) => { list.query = event.target.value; changed(); } })) : null),
+        h('input', { id: 'find', type: 'search', placeholder: clients().length ? 'Find a site or a client' : 'Find a site', value: list.query, onInput: (event) => { list.query = event.target.value; changed(); } })) : null),
     shown.length ? table(all, shown) : h('div', { class: 'nothing' },
       h('p', {}, list.query ? `No site matches “${list.query}”.` : 'No sites here right now.'),
       h('button', { type: 'button', class: 'link', onClick: () => { Object.assign(list, { filter: 'all', query: '' }); changed(); } }, 'Show all sites')),

@@ -142,7 +142,7 @@ type panelAsset struct {
 func RegisterPanel(mux *http.ServeMux) {
 	assets := loadPanelAssets()
 	page := servePanelAsset(assets["index.html"], "no-cache")
-	for _, route := range []string{"/{$}", "/sites/{id}", "/incidents", "/report", "/reports"} {
+	for _, route := range []string{"/{$}", "/sites/{id}", "/clients", "/incidents", "/report", "/reports"} {
 		mux.HandleFunc("GET "+route, page)
 	}
 	for name, asset := range assets {

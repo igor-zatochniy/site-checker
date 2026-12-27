@@ -49,6 +49,7 @@ export function shell(section, content, { banner = null } = {}) {
       h('a', { class: 'brand', href: '/' }, logo(), h('span', {}, 'Site Checker')),
       h('nav', { 'aria-label': 'Sections', class: 'nav' },
         link('/', 'Sites'),
+        state.settings?.reports ? link('/clients', 'Clients') : null,
         link('/incidents', 'Incidents', open ? h('span', { class: 'badge' }, String(open), hidden(' open')) : null),
         link('/report', 'Report')),
       h('div', { id: 'top-actions', class: 'top-actions' }, topAction()))),

@@ -13,7 +13,7 @@ import (
 	"unicode/utf16"
 )
 
-// A small writer of PDF files: one page with text in the fonts of the reports,
+// A small writer of PDF files: pages with text in the fonts of the reports,
 // boxes, and pictures. The top of the page is 0, and all sizes are points.
 
 const (
@@ -229,28 +229,48 @@ func (f *pdfFile) addImage(picture image.Image) int {
 	return f.addStream(size+" /ColorSpace /DeviceRGB"+mask, colors)
 }
 
-// pdfDocument puts a page into a file. The same page gives the same file.
-func pdfDocument(page *pdfPage, title, author, language string, madeAt time.Time) []byte {
+// pdfDocument puts pages into a file. The same pages give the same file.
+func pdfDocument(pages []*pdfPage, title, author, language string, madeAt time.Time) []byte {
 	file := &pdfFile{}
 	file.content.WriteString("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n")
-	catalog, pages, sheet := file.reserve(), file.reserve(), file.reserve()
+	catalog, list := file.reserve(), file.reserve()
 
-	var fonts, images, links strings.Builder
-	for index, font := range page.fonts {
-		fmt.Fprintf(&fonts, "/F%d %d 0 R ", index, file.addFont(font, page.used[font]))
+	// Every font and picture is in the file once, with the letters of all pages.
+	used := make(map[*pdfFont]map[uint16]rune)
+	for _, page := range pages {
+		for _, font := range page.fonts {
+			if used[font] == nil {
+				used[font] = make(map[uint16]rune)
+			}
+			maps.Copy(used[font], page.used[font])
+		}
 	}
-	for index, picture := range page.images {
-		fmt.Fprintf(&images, "/I%d %d 0 R ", index, file.addImage(picture))
+	fonts, images := make(map[*pdfFont]int), make(map[image.Image]int)
+	var sheets strings.Builder
+	for _, page := range pages {
+		var pageFonts, pageImages, links strings.Builder
+		for index, font := range page.fonts {
+			if fonts[font] == 0 {
+				fonts[font] = file.addFont(font, used[font])
+			}
+			fmt.Fprintf(&pageFonts, "/F%d %d 0 R ", index, fonts[font])
+		}
+		for index, picture := range page.images {
+			if images[picture] == 0 {
+				images[picture] = file.addImage(picture)
+			}
+			fmt.Fprintf(&pageImages, "/I%d %d 0 R ", index, images[picture])
+		}
+		for _, link := range page.links {
+			fmt.Fprintf(&links, "%d 0 R ", file.add(fmt.Sprintf("<</Type /Annot /Subtype /Link /Rect [%s %s %s %s] /Border [0 0 0] /F 4 /A <</Type /Action /S /URI /URI %s>>>>",
+				pdfNumber(link.box[0]), pdfNumber(link.box[1]), pdfNumber(link.box[2]), pdfNumber(link.box[3]), pdfAddress(link.address))))
+		}
+		drawing := file.addStream("", page.drawing.Bytes())
+		fmt.Fprintf(&sheets, "%d 0 R ", file.add(fmt.Sprintf("<</Type /Page /Parent %d 0 R /MediaBox [0 0 %s %s] /Resources <</Font <<%s>> /XObject <<%s>>>> /Annots [%s] /Contents %d 0 R>>",
+			list, pdfNumber(pdfPageWidth), pdfNumber(pdfPageHeight), pageFonts.String(), pageImages.String(), strings.TrimSpace(links.String()), drawing)))
 	}
-	for _, link := range page.links {
-		fmt.Fprintf(&links, "%d 0 R ", file.add(fmt.Sprintf("<</Type /Annot /Subtype /Link /Rect [%s %s %s %s] /Border [0 0 0] /F 4 /A <</Type /Action /S /URI /URI %s>>>>",
-			pdfNumber(link.box[0]), pdfNumber(link.box[1]), pdfNumber(link.box[2]), pdfNumber(link.box[3]), pdfAddress(link.address))))
-	}
-	drawing := file.addStream("", page.drawing.Bytes())
-	file.write(sheet, fmt.Sprintf("<</Type /Page /Parent %d 0 R /MediaBox [0 0 %s %s] /Resources <</Font <<%s>> /XObject <<%s>>>> /Annots [%s] /Contents %d 0 R>>",
-		pages, pdfNumber(pdfPageWidth), pdfNumber(pdfPageHeight), fonts.String(), images.String(), strings.TrimSpace(links.String()), drawing))
-	file.write(pages, fmt.Sprintf("<</Type /Pages /Kids [%d 0 R] /Count 1>>", sheet))
-	file.write(catalog, fmt.Sprintf("<</Type /Catalog /Pages %d 0 R /Lang (%s) /ViewerPreferences <</DisplayDocTitle true>>>>", pages, language))
+	file.write(list, fmt.Sprintf("<</Type /Pages /Kids [%s] /Count %d>>", strings.TrimSpace(sheets.String()), len(pages)))
+	file.write(catalog, fmt.Sprintf("<</Type /Catalog /Pages %d 0 R /Lang (%s) /ViewerPreferences <</DisplayDocTitle true>>>>", list, language))
 	about := "<</Title " + pdfText(title) + " /Producer (Site Checker) /CreationDate (D:" + madeAt.UTC().Format("20060102150405") + "Z)"
 	if author != "" {
 		about += " /Author " + pdfText(author)

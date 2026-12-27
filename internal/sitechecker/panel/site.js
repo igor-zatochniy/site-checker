@@ -7,6 +7,7 @@ import { failure, take } from './sites.js';
 import { connected, trouble } from './alerts.js';
 import { openNote } from './note.js';
 import { languageOf } from './languages.js';
+import { hasClients, openClient, ownerOf } from './clients.js';
 import { absencesSince, coverage, share } from './day.js';
 import { loadSpeed, speedView } from './speed.js';
 import { troubles } from './trouble.js';
@@ -196,6 +197,7 @@ function settings(monitor, navigate) {
         h('button', { type: 'button', class: 'button ghost', onClick: () => { page.draft = null; changed(); } }, 'Cancel')));
   }
   const [certificate, domain] = [format.time(monitor.certificate_expires_at), format.time(monitor.domain_expires_at)];
+  const owner = ownerOf(monitor.id);
   const line = (term, value) => h('div', {}, h('dt', {}, term), h('dd', {}, value));
   return h('div', { key: 'facts' },
     h('dl', { class: 'facts' },
@@ -206,6 +208,8 @@ function settings(monitor, navigate) {
       certificate ? line('Certificate', `Until ${format.fullDay(certificate)}`) : null,
       monitor.domain ? line('Domain', domain ? `Until ${format.fullDay(domain)}`
         : `The .${monitor.domain.split('.').pop()} registry ${format.time(monitor.domain_checked_at) ? 'does not tell' : 'has not answered yet'}`) : null,
+      hasClients() ? line('Client', owner ? h('button', { type: 'button', class: 'link', onClick: () => openClient(owner) }, owner.name)
+        : h('button', { type: 'button', class: 'link', onClick: () => openClient(null, { name: format.siteName(monitor.url).replace(/^www\./, ''), site_ids: [monitor.id] }) }, 'Make a client')) : null,
       monitor.client_language ? line('Client reads', languageOf(monitor.client_language).name) : null,
       line('Added', format.fullDay(format.time(monitor.created_at)))),
     h('button', { type: 'button', class: 'text-button danger', onClick: () => askDelete(monitor, navigate) }, 'Delete this site'));

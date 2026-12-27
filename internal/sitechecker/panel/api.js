@@ -101,6 +101,10 @@ export const api = {
   },
   incidents: (status, limit, offset = 0) =>
     request('GET', `/incidents?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`),
+  clients: () => request('GET', '/clients'),
+  createClient: (input) => request('POST', '/clients', input),
+  changeClient: (id, input) => request('PUT', `/clients/${segment(id)}`, input),
+  removeClient: (id) => request('DELETE', `/clients/${segment(id)}`),
   reports: () => request('GET', '/reports'),
   changeReports: (choice) => request('PUT', '/reports/settings', choice),
   putReportLogo: (file) => request('PUT', '/reports/logo', file, 60_000),

@@ -26,6 +26,9 @@ type SiteMonth struct {
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Language string `json:"language,omitempty"`
+	// ClientID is the client that the site had when the month was over. It counts
+	// for a site that is no longer on the list.
+	ClientID string `json:"client_id,omitempty"`
 	// From and To are the ends of the time that the report covers.
 	From            time.Time `json:"from"`
 	To              time.Time `json:"to"`

@@ -12,6 +12,7 @@ export const state = {
   overview: null,
   overviewAt: null,
   recentIncidents: [],
+  clients: null, // who the sites belong to
   day: null, // the last 24 hours of every site
   latest: null, // more checks of the only site that is down
   unreachable: false,
@@ -103,8 +104,12 @@ async function load() {
     if (error.status !== 401) state.unreachable = true;
     return;
   }
-  // The panel is useful without these two, so they may fail on their own.
-  await Promise.all([loadDay(), loadLatest()].map((part) => part.catch(() => {})));
+  // The panel is useful without these, so they may fail on their own.
+  await Promise.all([loadDay(), loadLatest(), loadClients()].map((part) => part.catch(() => {})));
+}
+
+async function loadClients() {
+  if (state.settings?.reports) state.clients = (await api.clients()).items;
 }
 
 const DAY_REFRESH = 60_000;

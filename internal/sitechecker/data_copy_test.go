@@ -124,7 +124,7 @@ func openTestInstallation(t *testing.T, dir string, desktop bool) *testInstallat
 	policy := NewNetworkPolicy(testCheckerConfig(t))
 	installation.DataKeeper = &DataKeeper{
 		repo: repo, service: service, absences: absences, alerts: alerts, desktop: desktop, version: "v9.9.9", logger: logger, passwordCost: testPasswordCost,
-		heartbeat: NewHeartbeat(settings, policy, http.DefaultClient, "test", repo.ChecksInTime, logger),
+		heartbeat: NewHeartbeat(settings, policy, http.DefaultClient, "test", repo.ChecksInTime, logger), clients: NewClients(dir, service, repo, logger),
 	}
 	return installation
 }
@@ -351,8 +351,10 @@ func TestImportSurvivesPowerCut(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(dir, reportsFolder), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, reportsFolder, "2026-11.json"), []byte("{}"), 0o600); err != nil {
-			t.Fatal(err)
+		for name, content := range map[string]string{filepath.Join(reportsFolder, "2026-11.json"): "{}", clientsFileName: `{"format":1,"clients":[]}`} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	archive(home.dir)
@@ -419,7 +421,7 @@ func TestImportSurvivesPowerCut(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := undoImport(dir); err != nil {
+		if err := undoImport(dir, importedNames); err != nil {
 			t.Fatal(err)
 		}
 		server = openTestInstallation(t, dir, false)

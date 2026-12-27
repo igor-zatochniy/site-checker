@@ -45,22 +45,8 @@ type reportSheet struct {
 	language *clientLanguage
 	words    *reportWords
 	zone     *time.Location
+	report   clientReport
 	y        float64
-}
-
-// monthlyReport makes the PDF of one site. It always has one page.
-func monthlyReport(site SiteMonth, language *clientLanguage, look ReportLook, zone *time.Location) []byte {
-	sheet := &reportSheet{language: language, words: language.report(), zone: zone, y: 44}
-	month := language.monthName(site.From.In(zone))
-	sheet.head(look, capitalized(month))
-	sheet.story(site)
-	sheet.cards(site)
-	sheet.figures(site)
-	sheet.days(site)
-	sheet.outages(site)
-	sheet.foot(site, look.Signed)
-	title := fmt.Sprintf("%s, %s", siteName(site.URL), month)
-	return pdfDocument(&sheet.pdfPage, title, look.Name, language.Code, site.To)
 }
 
 func (s *reportSheet) head(look ReportLook, month string) {
@@ -79,31 +65,46 @@ func (s *reportSheet) head(look ReportLook, month string) {
 	name := look.Name
 	if name == "" && look.Logo == nil {
 		name = s.words.title
+		if len(s.report.Sites) > 1 {
+			name = s.words.titleOfMany
+		}
 	}
 	s.text(fonts.title, 14, reportInk, x, line, fonts.title.fit(name, 14, room))
 	s.textRight(fonts.text, 11, reportText, reportMargin+reportWidth, line, month)
 	s.y += height + 34
 }
 
-func (s *reportSheet) story(site SiteMonth) {
+// site names the site, and its owner on the other side.
+func (s *reportSheet) site(site SiteMonth) {
 	fonts := reportFonts()
-	name := fonts.strong.fit(siteName(site.URL), 14, reportWidth)
+	room := reportWidth
+	if client := s.report.Client; client != "" && !strings.EqualFold(client, siteName(site.URL)) {
+		client = fonts.text.fit(client, 11, reportWidth/2)
+		s.textRight(fonts.text, 11, reportText, reportMargin+reportWidth, s.y, client)
+		room -= fonts.text.width(client, 11) + 20
+	}
+	name := fonts.strong.fit(siteName(site.URL), 14, room)
 	s.text(fonts.strong, 14, reportBlue, reportMargin, s.y, name)
 	s.link(site.URL, reportMargin, s.y-12, fonts.strong.width(name, 14), 16)
 	s.y += 34
-	for _, line := range fonts.title.wrap(s.language.headline(site), 28, reportWidth) {
+}
+
+func (s *reportSheet) say(headline, story string) {
+	fonts := reportFonts()
+	for _, line := range fonts.title.wrap(headline, 28, reportWidth) {
 		s.text(fonts.title, 28, reportInk, reportMargin, s.y, line)
 		s.y += 33
 	}
 	s.y -= 9
-	for _, line := range fonts.text.wrap(s.language.story(site, s.zone), 12, reportWidth) {
+	for _, line := range fonts.text.wrap(story, 12, reportWidth) {
 		s.text(fonts.text, 12, reportText, reportMargin, s.y, line)
 		s.y += 17
 	}
 	s.y += 6
 }
 
-func (s *reportSheet) cards(site SiteMonth) {
+// cards are the two numbers that count, about one site or about all of them.
+func (s *reportSheet) cards(uptime PeriodStats, site SiteMonth) {
 	fonts := reportFonts()
 	const gap, height = 12.0, 74.0
 	width := (reportWidth - gap) / 2
@@ -112,39 +113,47 @@ func (s *reportSheet) cards(site SiteMonth) {
 		s.text(fonts.title, 28, reportInk, x+16, s.y+38, big)
 		s.text(fonts.text, 11, reportInk, x+16, s.y+58, fonts.text.fit(label, 11, width-32))
 	}
-	uptime, average := reportBlueSoft, reportBlueSoft
+	first, second := reportBlueSoft, reportBlueSoft
 	if len(site.Outages) > 0 {
-		uptime = reportOrange
+		first = reportOrange
 	}
-	if site.AverageMS > slowAnswerMS {
-		average = reportOrangeSoft
+	label := s.words.uptime
+	if len(s.report.Sites) > 1 && site.URL == "" {
+		label = s.words.columns[1]
 	}
-	answered := "–"
-	if site.Checks > site.Failed {
-		answered = s.language.answer(site.AverageMS)
+	card(reportMargin, first, s.language.uptime(uptime), label)
+	if !s.report.shows(reportPartSpeed) {
+		card(reportMargin+width+gap, second, s.language.brief(site.downtime()), s.words.downtime)
+	} else {
+		if site.AverageMS > slowAnswerMS {
+			second = reportOrangeSoft
+		}
+		card(reportMargin+width+gap, second, s.language.answerOf(site), s.words.average)
 	}
-	card(reportMargin, uptime, s.language.uptime(site.stats()), s.words.uptime)
-	card(reportMargin+width+gap, average, answered, s.words.average)
 	s.y += height + 14
 }
 
 // figures are the numbers that need no picture.
 func (s *reportSheet) figures(site SiteMonth) {
 	fonts, language := reportFonts(), s.language
-	const gap, height, columns = 12.0, 46.0, 3
-	width := (reportWidth - gap*(columns-1)) / columns
-	longest := "–"
-	if site.SlowestMS > 0 {
-		longest = language.answer(float64(site.SlowestMS))
-	}
-	for index, figure := range [][2]string{
+	const gap, height = 12.0, 46.0
+	figures := [][2]string{
 		{s.words.checks, language.number(site.Checks)},
 		{s.words.outageCount, language.number(len(site.Outages))},
-		{s.words.downtime, language.brief(site.downtime())},
-		{s.words.longest, longest},
 		{s.words.coverage, language.share(site.Covered)},
 		{s.words.pace, language.brief(time.Duration(site.IntervalSeconds) * time.Second)},
-	} {
+	}
+	columns := 2
+	if s.report.shows(reportPartSpeed) {
+		longest := "–"
+		if site.SlowestMS > 0 {
+			longest = language.answer(float64(site.SlowestMS))
+		}
+		figures = slices.Insert(figures, 2, [2]string{s.words.downtime, language.brief(site.downtime())}, [2]string{s.words.longest, longest})
+		columns = 3
+	}
+	width := (reportWidth - gap*float64(columns-1)) / float64(columns)
+	for index, figure := range figures {
 		x := reportMargin + float64(index%columns)*(width+gap)
 		y := s.y + float64(index/columns)*height
 		s.box(reportRule, x, y, width, 0.75)
@@ -162,18 +171,46 @@ func (s *reportSheet) section(title string) {
 // days draws a bar for each day. A bar of a day with an outage reaches the top,
 // so it stands out in black and white as well.
 func (s *reportSheet) days(site SiteMonth) {
-	fonts := reportFonts()
+	if !s.report.shows(reportPartDays) {
+		return
+	}
+	fonts, speed := reportFonts(), s.report.shows(reportPartSpeed)
 	const height, gap = 54.0, 3.0
 	s.section(s.words.daily)
-	month := site.From.In(s.zone)
-	width := (reportWidth - gap*float64(len(site.Days)-1)) / float64(max(1, len(site.Days)))
 	// Fast answers stay low, so that a slow day is easy to see.
 	peak := 600.0
 	for _, day := range site.Days {
 		peak = max(peak, day.AverageMS)
 	}
+	s.bars(site, reportMargin, reportWidth, height, gap, func(day MonthDay) float64 {
+		if !speed {
+			return 0.4
+		}
+		return max(0.11, day.AverageMS/peak*0.7)
+	})
+	for index := 0; index < len(site.Days); index += 7 {
+		x := reportMargin + float64(index)*(reportWidth+gap)/float64(len(site.Days))
+		s.text(fonts.text, 9, reportMuted, x, s.y+height+13, strconv.Itoa(index+1))
+	}
+	s.y += height + 29
+	var notes []string
+	if speed {
+		notes = append(notes, s.words.dailyNote)
+	}
+	if len(site.Outages) > 0 {
+		notes = append(notes, s.words.outageNote)
+	}
+	s.text(fonts.text, 9.5, reportMuted, reportMargin, s.y, fonts.text.fit(strings.Join(notes, " "), 9.5, reportWidth))
+	s.y += 32
+}
+
+// bars draws the days of a site side by side. The function says how much of the
+// height an ordinary day takes.
+func (s *reportSheet) bars(site SiteMonth, x, width, height, gap float64, part func(day MonthDay) float64) {
+	month := site.From.In(s.zone)
+	step := (width + gap) / float64(max(1, len(site.Days)))
 	for index, day := range site.Days {
-		x := reportMargin + float64(index)*(width+gap)
+		left := x + float64(index)*step
 		start := time.Date(month.Year(), month.Month(), index+1, 0, 0, 0, 0, s.zone)
 		end := time.Date(month.Year(), month.Month(), index+2, 0, 0, 0, 0, s.zone)
 		down := slices.ContainsFunc(site.Outages, func(outage SiteOutage) bool {
@@ -181,28 +218,18 @@ func (s *reportSheet) days(site SiteMonth) {
 		})
 		switch {
 		case down:
-			s.roundBox(reportOrange, x, s.y, width, height, 1.5)
+			s.roundBox(reportOrange, left, s.y, step-gap, height, 1.5)
 		case day.Checks == 0:
-			s.box(reportRule, x, s.y+height-1.5, width, 1.5)
+			s.box(reportRule, left, s.y+height-1.5, step-gap, 1.5)
 		default:
-			tall := max(6, day.AverageMS/peak*height*0.7)
-			s.roundBox(reportBlue, x, s.y+height-tall, width, tall, 1.5)
-		}
-		if index%7 == 0 {
-			s.text(fonts.text, 9, reportMuted, x, s.y+height+13, strconv.Itoa(index+1))
+			tall := part(day) * height
+			s.roundBox(reportBlue, left, s.y+height-tall, step-gap, tall, 1.5)
 		}
 	}
-	s.y += height + 29
-	note := s.words.dailyNote
-	if len(site.Outages) > 0 {
-		note += " " + s.words.outageNote
-	}
-	s.text(fonts.text, 9.5, reportMuted, reportMargin, s.y, fonts.text.fit(note, 9.5, reportWidth))
-	s.y += 32
 }
 
 func (s *reportSheet) outages(site SiteMonth) {
-	if len(site.Outages) == 0 {
+	if len(site.Outages) == 0 || !s.report.shows(reportPartOutages) {
 		return
 	}
 	fonts, language := reportFonts(), s.language
@@ -243,11 +270,15 @@ func (s *reportSheet) outages(site SiteMonth) {
 	s.text(fonts.text, 9.5, reportMuted, reportMargin, s.y, fonts.text.fit(strings.Join(notes, " "), 9.5, reportWidth))
 }
 
-func (s *reportSheet) foot(site SiteMonth, signed bool) {
+func (s *reportSheet) foot(site SiteMonth, signed bool, number, pages int) {
 	fonts := reportFonts()
 	s.box(reportRule, reportMargin, reportFoot-16, reportWidth, 0.75)
 	period := fmt.Sprintf("%s, %s", s.language.count(site.Checks, s.words.checkForms), s.language.period(site, s.zone))
 	s.text(fonts.text, 9.5, reportMuted, reportMargin, reportFoot, period)
+	if pages > 1 {
+		page := fmt.Sprintf("%d / %d", number, pages)
+		s.text(fonts.text, 9.5, reportMuted, (pdfPageWidth-fonts.text.width(page, 9.5))/2, reportFoot, page)
+	}
 	if !signed {
 		return
 	}
