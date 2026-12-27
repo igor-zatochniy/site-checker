@@ -317,6 +317,12 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 	result := service.checker.CheckMonitor(checkCtx, monitor)
 	cancel()
 
+	if ctx.Err() != nil && !result.Healthy {
+		// The program stopped in the middle of the check, for example for an
+		// update. That says nothing about the site. The next start checks it again.
+		return nil
+	}
+
 	if service.connection.caused(ctx, result) {
 		// The site may be fine: this computer has no internet. Such a check says
 		// nothing about the site, so it leaves no trace.

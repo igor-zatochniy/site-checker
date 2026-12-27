@@ -384,3 +384,38 @@ func TestConnectTelegramFromPanel(t *testing.T) {
 		t.Fatalf("the token stayed on disk, error = %v", err)
 	}
 }
+
+// An update stops the program at any moment, also in the middle of a check.
+func TestInterruptedCheckLeavesNoTrace(t *testing.T) {
+	repo := NewInMemoryMonitorRepository(NewNetworkPolicy(testCheckerConfig(t)))
+	logger := slog.New(slog.DiscardHandler)
+	ctx, stop := context.WithCancel(t.Context())
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		stop()
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	service := NewMonitorService(repo, NewChecker(client, testCheckerConfig(t), nil), NewMetrics("test", "test", "test", 0), AlertPolicy{}, logger)
+	service.WatchConnection(NewInternetConnection())
+	monitor, err := repo.Create(t.Context(), MonitorInput{URL: "http://1.1.1.1/", IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := repo.ClaimDueJobs(t.Context(), 1, time.Minute, 3)
+	if err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, error = %v", jobs, err)
+	}
+	if err := repo.MarkJobPublished(t.Context(), jobs[0].PublicationClaim()); err != nil {
+		t.Fatal(err)
+	}
+	delivery := QueueDelivery{Job: CheckJobMessage{JobID: jobs[0].ID, MonitorID: monitor.ID, Attempt: 1}, Ack: func(context.Context) error { return nil }}
+	if err := handleQueueDelivery(ctx, 1, service, delivery, time.Minute, logger); err != nil {
+		t.Fatal(err)
+	}
+	if _, total, _ := repo.ListChecks(t.Context(), monitor.ID, 0, 10); total != 0 {
+		t.Fatal("the program counted its own stop as a failure of the site")
+	}
+	if _, total, _ := repo.ListIncidents(t.Context(), "", 0, 10); total != 0 || service.Offline() {
+		t.Fatalf("incidents = %d, offline = %t", total, service.Offline())
+	}
+}
