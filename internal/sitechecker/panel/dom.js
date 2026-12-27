@@ -86,7 +86,8 @@ function patchNode(current, next) {
   }
   if (current.style.cssText !== next.style.cssText) current.style.cssText = next.style.cssText;
   for (const name of PROPERTIES) {
-    if (name in next && current[name] !== next[name] && next.nodeName !== 'BUTTON') current[name] = next[name];
+    // Only a person can choose a file, so the page must not clear the choice.
+    if (name in next && current[name] !== next[name] && next.nodeName !== 'BUTTON' && next.type !== 'file') current[name] = next[name];
   }
   for (const type of Object.keys(current.viewHandlers || {})) {
     if (!next.viewHandlers?.[type]) current.viewHandlers[type] = undefined;

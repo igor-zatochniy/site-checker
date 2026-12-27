@@ -463,6 +463,173 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PanelSettings"
+  /api/v1/settings/heartbeat:
+    put:
+      tags: [Overview]
+      summary: Let another service watch this server
+      description: >-
+        Calls the address once and saves it only if somebody answers there. From
+        then on the server calls it every minute while the checks run, and the
+        service raises the alarm when the calls stop. Works with
+        `STORAGE_TYPE=file`, but not in the Windows app.
+      operationId: connectHeartbeat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  example: https://hc-ping.com/your-code
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation sends no signals
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The server cannot call this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: The first signal did not arrive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings with the service connected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
+    delete:
+      tags: [Overview]
+      summary: Stop the signals and forget the address
+      operationId: disconnectHeartbeat
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: This installation sends no signals
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings without the service
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PanelSettings"
+  /api/v1/data/export:
+    post:
+      tags: [Overview]
+      summary: Save a copy of all data in one encrypted file
+      description: >-
+        The file holds the sites, their history, incidents, and the connected
+        Telegram bot. It opens only with the password. Works with
+        `STORAGE_TYPE=file`.
+      operationId: exportData
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                password:
+                  type: string
+                  minLength: 8
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The data is in PostgreSQL, or another copy is being made
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The password is too short
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: The copy
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+  /api/v1/data/import:
+    post:
+      tags: [Overview]
+      summary: Put a copy in place of the present data
+      description: >-
+        Replaces the sites, their history, and Telegram. The checks go on with the
+        sites of the copy at once. What was there before stays in the folder
+        `before-import` until the next import.
+      operationId: importData
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [password, file]
+              description: The password must come before the file.
+              properties:
+                password:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The data is in PostgreSQL, or another copy is being made
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: The file is too large
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The file is not a copy, is damaged, or needs another password or a newer version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: What the copy held
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CopyAbout"
   /api/v1/alerts/test:
     post:
       tags: [Overview]
@@ -1179,6 +1346,51 @@ components:
         starts_with_computer:
           type: boolean
           description: Whether the app starts with the computer. Absent where it cannot.
+        copies:
+          type: object
+          description: Present where the data can be saved and loaded as a file.
+          properties:
+            daily:
+              type: object
+              description: The copies that the server makes by itself every day.
+              required: [count]
+              properties:
+                count:
+                  type: integer
+                last_at:
+                  type: string
+                  format: date-time
+                error:
+                  type: string
+                  description: Why there is no copy today.
+        heartbeat:
+          type: object
+          description: Present where another service can watch this server.
+          properties:
+            service:
+              type: string
+              description: Host name of the connected service.
+              example: hc-ping.com
+            sent_at:
+              type: string
+              format: date-time
+            error:
+              type: string
+              description: Why the last signal did not go out.
+    CopyAbout:
+      type: object
+      required: [format, created_at, program, sites]
+      properties:
+        format:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        program:
+          type: string
+          description: Version of Site Checker that made the copy.
+        sites:
+          type: integer
     TestAlertResponse:
       type: object
       required: [results]

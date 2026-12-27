@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -150,9 +152,52 @@ func (j *checkJournal) forget(now time.Time) {
 	}
 }
 
+// each shows the files of all days up to their present ends. New checks may
+// come in the meantime.
+func (j *checkJournal) each(show func(name string, size int64, content io.Reader) error) error {
+	type dayFile struct {
+		name string
+		size int64
+	}
+	var days []dayFile
+	j.mu.Lock()
+	entries, err := os.ReadDir(j.dir)
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != journalExtension {
+			continue
+		}
+		if info, err := entry.Info(); err == nil {
+			days = append(days, dayFile{entry.Name(), info.Size()})
+		}
+	}
+	j.mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("read history folder: %w", err)
+	}
+	for _, day := range days {
+		file, err := os.Open(filepath.Join(j.dir, day.name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // its time was over a moment ago
+		}
+		if err != nil {
+			return fmt.Errorf("read history: %w", err)
+		}
+		err = show(day.name, day.size, file)
+		_ = file.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (j *checkJournal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	return j.closeLocked()
+}
+
+func (j *checkJournal) closeLocked() error {
 	if j.file == nil {
 		return nil
 	}

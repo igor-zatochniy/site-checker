@@ -22,7 +22,7 @@ The program is not signed yet, so Windows may show "Windows protected your PC". 
 
 - Sites are checked while the program runs and the computer is awake. You can close the panel. The panel shows the hours when nobody looked, and so does the client report. If you like, Site Checker keeps the computer awake while it is plugged in. For round-the-clock checks, use [a server](#your-own-server).
 - When the computer itself has no internet, the panel says so, and no site counts as down. To find out, the program tries to connect to Cloudflare, Google, and Microsoft when a site does not answer.
-- Sites, settings, and 31 days of history are in `%AppData%\Site Checker`. Copy this folder to move them to another computer. It contains the token of your Telegram bot, so do not share it.
+- Sites, settings, and 31 days of history are in `%AppData%\Site Checker`. To move them to another computer or to a server, see [Copies of your data](#copies-of-your-data).
 - The panel is open only to this computer, so it needs no password.
 
 To build it yourself: `GOOS=windows go build -ldflags -H=windowsgui -o site-checker.exe ./cmd/site-checker-desktop`. The same program runs on macOS and Linux, in a terminal window instead of an icon.
@@ -41,10 +41,26 @@ The command shows the address of the panel and its password. The domain must alr
 
 - **No domain?** Leave out `--domain`. The panel is then open only on the server itself, and the command shows how to open it from your computer through SSH.
 - **There is nginx or another web server?** Add `--behind-proxy`. The command shows the lines for nginx.
+- **A VPN or another program keeps the port 443?** Add `--https-port 8443`, and the address of the panel ends with `:8443`. The port 80 must still be free, because Let's Encrypt asks there.
 - **To update,** download the new program and run `sudo ./site-checker install`. The sites, the settings, and the password stay.
 - **To see the password again,** run `sudo site-checker password`. To remove the program, run `sudo site-checker uninstall`: the sites and their history stay in `/var/lib/site-checker`.
 - **Settings** from the [list below](#configuration) go to `/etc/site-checker/site-checker.env`. What the program says: `journalctl -u site-checker`.
 - The service runs as a user of its own, cannot change anything outside its folder, and has no rights of the administrator except to open the ports 80 and 443. Wrong passwords are answered slowly.
+
+### Who watches the server
+
+A server that is down cannot write to you. Press **Watch this server** at the bottom of the panel and paste the ping address of a free check at [Healthchecks.io](https://healthchecks.io), with a period of 1 minute and a grace time of 5 minutes. Site Checker calls it every minute, but only while every site gets its checks in time. If the server, its network, or the checks stop, Healthchecks.io writes to you.
+
+### Copies of your data
+
+**Your data** at the bottom of the panel saves everything in one file: the sites, 31 days of history, incidents, and the Telegram bot. The same window loads such a file on another computer or server, and the checks go on there. The file is encrypted with a password of your choice.
+
+- A server also makes a copy every day in `/var/lib/site-checker/backups`. It keeps the last 14 and the first one of each of the last 3 months. After writing a copy, it opens it again to be sure that it works. If a copy fails, you get a message in Telegram.
+- The daily copies open with the password of the panel. To use another one, set `DAILY_COPIES_PASSWORD`; to turn them off, set `DAILY_COPIES=false`.
+- They lie on the same disk as the data, so fetch them to another computer now and then: `scp "root@your-server:/var/lib/site-checker/backups/*.sitechecker" .`
+- They also hold the settings of the server for reference, without the password. Loading a copy leaves the domain and the password of the panel as they are.
+- After you load a copy, the previous data stays in the folder `before-import` until the next time.
+- One bot, one program: when you move, quit the old Site Checker or disconnect Telegram in it. Otherwise every message comes twice, and the buttons do not work.
 
 For several copies behind a load balancer, there is the version with PostgreSQL and RabbitMQ: see [Architecture](#architecture) and [Kubernetes](#kubernetes).
 
@@ -217,6 +233,8 @@ GET    /api/v1/monitors/{id}/incidents
 GET    /api/v1/monitors/{id}/note
 GET    /api/v1/overview
 GET    /api/v1/report
+POST   /api/v1/data/export
+POST   /api/v1/data/import
 ```
 
 `/overview` and `/report` answer questions about many monitors in one request. The panel uses them, and they suit any other dashboard as well.
@@ -481,6 +499,8 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `HTTPS_DOMAIN` | empty | Domain of the panel, such as `checks.example.com`. The program answers there itself, with a certificate from Let's Encrypt, whose [terms](https://letsencrypt.org/repository/) you accept this way. |
 | `HTTPS_ADDR`, `HTTPS_REDIRECT_ADDR` | `:443`, `:80` | Where `HTTPS_DOMAIN` is served, and where plain HTTP is redirected to it. |
 | `ACME_DIRECTORY_URL` | Let's Encrypt | Another certificate authority that speaks ACME. |
+| `DAILY_COPIES` | `false`, `true` on a server set up with `install` | Makes an encrypted [copy of the data](#copies-of-your-data) every day in the folder `backups` inside `DATA_DIR`. Requires `STORAGE_TYPE=file`. |
+| `DAILY_COPIES_PASSWORD` | `API_KEY` | Password that opens the daily copies, at least 8 characters. |
 | `DATABASE_URL` | empty | PostgreSQL connection string. Required for `STORAGE_TYPE=postgres`. |
 | `DATABASE_OPERATION_TIMEOUT` | `15s` | Upper bound for each PostgreSQL runtime operation and API request business logic. The HTTP response write timeout is always configured with an additional safety margin. |
 | `DATABASE_MIGRATION_TIMEOUT` | `2m` | Upper bound for PostgreSQL pool initialization and startup migrations. |

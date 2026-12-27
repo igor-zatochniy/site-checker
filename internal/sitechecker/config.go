@@ -3,10 +3,13 @@ package sitechecker
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -126,6 +129,8 @@ type Config struct {
 	HTTPSAddr                 string
 	HTTPSRedirectAddr         string
 	ACMEDirectoryURL          string
+	DailyCopies               bool
+	DailyCopiesPassword       string
 }
 
 // AlertChannels lists where alerts go. An empty list means that nobody gets
@@ -265,6 +270,17 @@ func LoadConfig() (Config, error) {
 	if cfg.PanelURL != "" {
 		if err := validateHTTPURLShape(cfg.PanelURL); err != nil {
 			errs = append(errs, fmt.Errorf("PANEL_URL: %w", err))
+		}
+	}
+
+	cfg.DailyCopies = envBool("DAILY_COPIES", false, &errs)
+	cfg.DailyCopiesPassword = envString("DAILY_COPIES_PASSWORD", cfg.APIKey)
+	if cfg.DailyCopies {
+		if cfg.StorageType != storageTypeFile {
+			errs = append(errs, errors.New("STORAGE_TYPE=file is required when DAILY_COPIES=true"))
+		}
+		if len(cfg.DailyCopiesPassword) < minCopyPasswordLength {
+			errs = append(errs, fmt.Errorf("DAILY_COPIES_PASSWORD must contain at least %d characters when DAILY_COPIES=true and there is no API_KEY", minCopyPasswordLength))
 		}
 	}
 
@@ -439,8 +455,39 @@ func rabbitMQHeartbeatDisabled(rawURL string) bool {
 	return err == nil && heartbeat <= 0
 }
 
-func envString(key, defaultValue string) string {
+var (
+	settingsMu   sync.Mutex
+	settingNames = map[string]bool{"TZ": true}
+)
+
+// lookupSetting remembers which settings the program has, so that a copy of the
+// data can tell how the server was set up.
+func lookupSetting(key string) (string, bool) {
 	value, exists := os.LookupEnv(key)
+	if exists {
+		settingsMu.Lock()
+		defer settingsMu.Unlock()
+		settingNames[key] = true
+	}
+	return value, exists
+}
+
+// serverSettingsInUse lists the settings for a person who sets up the server
+// again. The passwords stay out: whoever opens the copy knows the one it needs.
+func serverSettingsInUse() string {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	var text strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(settingNames)) {
+		if value, exists := os.LookupEnv(name); exists && name != "API_KEY" && name != "DAILY_COPIES_PASSWORD" {
+			text.WriteString(name + "=" + value + "\n")
+		}
+	}
+	return text.String()
+}
+
+func envString(key, defaultValue string) string {
+	value, exists := lookupSetting(key)
 	if !exists {
 		return defaultValue
 	}
@@ -448,7 +495,7 @@ func envString(key, defaultValue string) string {
 }
 
 func envInt(key string, defaultValue, minValue, maxValue int, errs *[]error) int {
-	raw, exists := os.LookupEnv(key)
+	raw, exists := lookupSetting(key)
 	if !exists || strings.TrimSpace(raw) == "" {
 		return defaultValue
 	}
@@ -466,7 +513,7 @@ func envInt(key string, defaultValue, minValue, maxValue int, errs *[]error) int
 }
 
 func envDuration(key string, defaultValue, minValue, maxValue time.Duration, errs *[]error) time.Duration {
-	raw, exists := os.LookupEnv(key)
+	raw, exists := lookupSetting(key)
 	if !exists || strings.TrimSpace(raw) == "" {
 		return defaultValue
 	}
@@ -484,7 +531,7 @@ func envDuration(key string, defaultValue, minValue, maxValue time.Duration, err
 }
 
 func envBool(key string, defaultValue bool, errs *[]error) bool {
-	raw, exists := os.LookupEnv(key)
+	raw, exists := lookupSetting(key)
 	if !exists || strings.TrimSpace(raw) == "" {
 		return defaultValue
 	}

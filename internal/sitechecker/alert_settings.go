@@ -18,8 +18,9 @@ const settingsFileName = "settings.json"
 var errInvalidTelegramSettings = errors.New("the bot token or the chat ID is malformed")
 
 type storedSettings struct {
-	Telegram  *storedTelegram `json:"telegram,omitempty"`
-	KeepAwake bool            `json:"keep_awake,omitempty"`
+	Telegram  *storedTelegram  `json:"telegram,omitempty"`
+	Heartbeat *storedHeartbeat `json:"heartbeat,omitempty"`
+	KeepAwake bool             `json:"keep_awake,omitempty"`
 	// IconShown means that the person knows where the program is without a window.
 	IconShown bool `json:"icon_shown,omitempty"`
 }
@@ -99,12 +100,36 @@ func (s *AlertSettings) saveLocked(telegram *storedTelegram) error {
 	if err := changeSettings(s.path, func(settings *storedSettings) { settings.Telegram = telegram }); err != nil {
 		return err
 	}
+	s.useLocked(telegram)
+	return nil
+}
+
+// reload reads the settings again after something else changed the file. The
+// bot from the environment stays, as it does at the start.
+func (s *AlertSettings) reload() error {
+	if envString("TELEGRAM_BOT_TOKEN", "") != "" {
+		return nil
+	}
+	settings, err := readSettings(s.path)
+	if err != nil {
+		return err
+	}
+	telegram := settings.Telegram
+	if telegram != nil && !validTelegramSettings(telegram.BotToken, telegram.ChatID) {
+		return errInvalidTelegramSettings
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.useLocked(telegram)
+	return nil
+}
+
+func (s *AlertSettings) useLocked(telegram *storedTelegram) {
 	s.cfg.TelegramBotToken, s.cfg.TelegramChatID = "", ""
 	if telegram != nil {
 		s.cfg.TelegramBotToken, s.cfg.TelegramChatID = telegram.BotToken, telegram.ChatID
 	}
 	s.apply(s.cfg)
-	return nil
 }
 
 var settingsFile sync.Mutex

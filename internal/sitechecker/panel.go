@@ -42,6 +42,15 @@ type PanelSettings struct {
 	KeepAwake *bool `json:"keep_awake,omitempty"`
 	// StartsWithComputer is set if the program can start by itself.
 	StartsWithComputer *bool `json:"starts_with_computer,omitempty"`
+	// Copies is set if the panel can save and load copies of the data.
+	Copies *PanelCopies `json:"copies,omitempty"`
+	// Heartbeat is set if another service can watch this server.
+	Heartbeat *HeartbeatStatus `json:"heartbeat,omitempty"`
+}
+
+type PanelCopies struct {
+	// Daily is set if the program makes a copy every day by itself.
+	Daily *DailyCopiesStatus `json:"daily,omitempty"`
 }
 
 type PanelAlerts struct {
@@ -89,6 +98,17 @@ func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 	if h.autostart != nil {
 		enabled := h.autostart.Enabled()
 		settings.StartsWithComputer = &enabled
+	}
+	if h.keeper != nil {
+		settings.Copies = &PanelCopies{}
+		if h.dailyCopies != nil {
+			status := h.dailyCopies.Status()
+			settings.Copies.Daily = &status
+		}
+	}
+	if h.heartbeat != nil {
+		status := h.heartbeat.Status()
+		settings.Heartbeat = &status
 	}
 	writeJSON(w, http.StatusOK, settings)
 }

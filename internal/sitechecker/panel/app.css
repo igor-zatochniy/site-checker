@@ -171,6 +171,8 @@ h1:focus-visible, main:focus-visible { outline: 0; box-shadow: none; }
 .field > label, .field > legend, .field > .label { padding: 0; font-weight: 600; }
 .field > legend { margin-bottom: 8px; }
 .field input:not([type]), input[type='text'], input[type='password'], input[type='search'], textarea { width: 100%; min-height: 50px; padding: 0 14px; border: 1.5px solid var(--field); border-radius: 8px; background: var(--raised); font-size: 17px; }
+input[type='file'] { width: 100%; min-height: 50px; padding: 5px; border: 1.5px dashed var(--field); border-radius: 8px; background: var(--raised); font-size: 15px; }
+input[type='file']::file-selector-button { min-height: 38px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 6px; background: var(--blue-soft); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
 textarea { padding-block: 12px; resize: vertical; line-height: 1.5; }
 input::placeholder, textarea::placeholder { color: var(--muted); }
 [aria-invalid='true'] { border-color: var(--orange-text) !important; }
@@ -469,6 +471,10 @@ summary:hover { color: var(--ink); }
 .drawer form { display: grid; gap: 24px; }
 .drawer h2 { font-size: 32px; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 12px 0 8px; }
+.dialog-part { display: grid; gap: 16px; margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--rule-dark); }
+.dialog-part h3 { margin: 0; font: 600 20px/1.2 Geologica, 'Segoe UI', system-ui, sans-serif; letter-spacing: -0.02em; }
+.dialog-part .result { margin-top: 0; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; }
 .steps { display: grid; gap: 22px; margin-top: 18px; padding-left: 22px; list-style: decimal; }
 .steps li::marker { font-weight: 600; }
 .steps .field, .steps [role=status]:not(:empty) { margin-top: 10px; }

@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { icons, hidden, openDialog } from './parts.js';
 import { check, LABELS, openAdd, rows, setEnabled, take } from './sites.js';
 import { connected, openAlerts } from './alerts.js';
+import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { openNote } from './note.js';
 import { takenBy } from './store.js';
 
@@ -42,6 +43,8 @@ function general(all, go) {
     { text: 'Open the incidents', run: () => go('/incidents') },
     { text: 'Open the client report', run: () => go('/report') },
     { text: connected() ? 'Check the messages in Telegram' : 'Connect messages in Telegram', run: openAlerts },
+    hasCopies() ? { text: 'Save or load a copy of the data', run: openData } : null,
+    canBeWatched() ? { text: 'Watch this server from outside', run: openWatch } : null,
   ].filter(Boolean);
 }
 

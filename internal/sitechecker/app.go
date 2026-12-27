@@ -42,6 +42,9 @@ type startedParts struct {
 // as the panel answers.
 func runConfigured(parentCtx context.Context, cfg Config, version, commit, buildDate string, ready func(startedParts), logger *slog.Logger) error {
 	if cfg.StorageType == storageTypeFile {
+		if err := finishImport(cfg.DataDir); err != nil {
+			return fmt.Errorf("finish the import of the data: %w", err)
+		}
 		var err error
 		if cfg, err = loadAlertSettings(cfg); err != nil {
 			return fmt.Errorf("load settings: %w", err)
@@ -111,11 +114,15 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	applyAlertSettings(cfg)
 	api.SetTelegramClient(NewTelegramClient(cfg.UserAgent, alertClient))
 	alertsEditable := cfg.StorageType == storageTypeFile
+	var alertSettings *AlertSettings
 	if alertsEditable {
-		api.SetAlertSettings(&AlertSettings{
+		alertSettings = &AlertSettings{
 			path: filepath.Join(cfg.DataDir, settingsFileName), cfg: cfg, client: alertClient, apply: applyAlertSettings,
-		})
+		}
+		api.SetAlertSettings(alertSettings)
 	}
+	var heartbeat *Heartbeat
+	var dailyCopies *DailyCopies
 	var absences *AbsenceLog
 	var keepAwake *KeepAwake
 	var start autostart
@@ -131,6 +138,18 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 				api.SetAutostart(start)
 			}
 		}
+		if !cfg.Desktop {
+			heartbeat = NewHeartbeat(filepath.Join(cfg.DataDir, settingsFileName), policy, alertClient, cfg.UserAgent, repo.ChecksInTime, logger)
+			api.SetHeartbeat(heartbeat)
+		}
+		keeper := &DataKeeper{
+			repo: repo, service: service, absences: absences, alerts: alertSettings, heartbeat: heartbeat,
+			desktop: cfg.Desktop, version: version, logger: logger,
+		}
+		if cfg.DailyCopies {
+			dailyCopies = NewDailyCopies(cfg.DataDir, cfg.DailyCopiesPassword, serverSettingsInUse(), keeper, api.tellInTelegram, logger)
+		}
+		api.SetDataKeeper(keeper, dailyCopies)
 	}
 	var retentionRepo RetentionRepository
 	if cfg.RetentionEnabled {
@@ -251,6 +270,12 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	}
 	if keepAwake != nil {
 		wg.Go(func() { keepAwake.Run(ctx) })
+	}
+	if heartbeat != nil {
+		wg.Go(func() { heartbeat.Run(ctx) })
+	}
+	if dailyCopies != nil {
+		wg.Go(func() { dailyCopies.Run(ctx) })
 	}
 	if retentionRepo != nil {
 		wg.Add(1)

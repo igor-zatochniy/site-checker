@@ -59,26 +59,32 @@ type storedAbsences struct {
 // OpenAbsenceLog reads the log and adds the time since the last run. A program
 // that did not keep a log before learns about its past from the checks.
 func OpenAbsenceLog(path string, watching bool, fromChecks func(now time.Time) []Absence, now time.Time, logger *slog.Logger) *AbsenceLog {
-	log := &AbsenceLog{path: path, logger: logger, seenAt: now.UTC(), savedAt: now}
-	content, err := os.ReadFile(path)
+	log := &AbsenceLog{path: path, logger: logger}
+	log.openLocked(watching, fromChecks, now)
+	return log
+}
+
+func (l *AbsenceLog) openLocked(watching bool, fromChecks func(now time.Time) []Absence, now time.Time) {
+	l.absences, l.offlineSince = nil, time.Time{}
+	l.seenAt, l.savedAt = now.UTC(), now
+	content, err := os.ReadFile(l.path)
 	var stored storedAbsences
 	if err == nil {
 		err = json.Unmarshal(content, &stored)
 	}
 	switch {
 	case err == nil:
-		log.absences = stored.Absences
+		l.absences = stored.Absences
 		if watching && !stored.SeenAt.IsZero() {
-			log.addLocked(stored.SeenAt, now, absenceClosed)
+			l.addLocked(stored.SeenAt, now, absenceClosed)
 		}
 	case errors.Is(err, fs.ErrNotExist):
-		log.absences = fromChecks(now)
+		l.absences = fromChecks(now)
 	default:
-		logger.Warn("The log of absences cannot be read, a new one begins", "error", err)
-		log.absences = fromChecks(now)
+		l.logger.Warn("The log of absences cannot be read, a new one begins", "error", err)
+		l.absences = fromChecks(now)
 	}
-	log.saveLocked(now)
-	return log
+	l.saveLocked(now)
 }
 
 // Run looks at the clock until the context ends. Watching tells whether there

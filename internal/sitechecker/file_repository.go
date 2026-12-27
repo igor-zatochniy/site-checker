@@ -47,6 +47,7 @@ type FileMonitorRepository struct {
 	stop    chan struct{}
 	saver   sync.WaitGroup
 	closed  sync.Once
+	disk    sync.Mutex // held while the files of the sites change
 }
 
 func OpenFileMonitorRepository(dir string, policy *NetworkPolicy, logger *slog.Logger) (*FileMonitorRepository, error) {
@@ -57,15 +58,7 @@ func OpenFileMonitorRepository(dir string, policy *NetworkPolicy, logger *slog.L
 	if err != nil {
 		return nil, err
 	}
-	store := NewMonitorStore(policy)
-	store.historyLimit = fileHistoryLimit
-	now := time.Now().UTC()
-	store.restore(state, now)
-	journal, err := openCheckJournal(filepath.Join(dir, "checks"), now, func(record CheckRecord) {
-		if _, known := store.byID[record.MonitorID]; known {
-			store.checks[record.MonitorID] = append(store.checks[record.MonitorID], record)
-		}
-	})
+	store, journal, err := loadStore(dir, state, policy, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +73,19 @@ func OpenFileMonitorRepository(dir string, policy *NetworkPolicy, logger *slog.L
 	}
 	repo.saver.Go(repo.keepSaving)
 	return repo, nil
+}
+
+// loadStore puts the sites and the checks from a folder into memory.
+func loadStore(dir string, state storedState, policy *NetworkPolicy, now time.Time) (*MonitorStore, *checkJournal, error) {
+	store := NewMonitorStore(policy)
+	store.historyLimit = fileHistoryLimit
+	store.restore(state, now)
+	journal, err := openCheckJournal(filepath.Join(dir, checksFolder), now, func(record CheckRecord) {
+		if _, known := store.byID[record.MonitorID]; known {
+			store.checks[record.MonitorID] = append(store.checks[record.MonitorID], record)
+		}
+	})
+	return store, journal, err
 }
 
 // Close writes the last changes.
@@ -172,6 +178,8 @@ func (r *FileMonitorRepository) keepSaving() {
 }
 
 func (r *FileMonitorRepository) save() error {
+	r.disk.Lock()
+	defer r.disk.Unlock()
 	content, err := r.store.encodeState(time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("encode sites: %w", err)
@@ -217,6 +225,22 @@ func (s *MonitorStore) restore(state storedState, now time.Time) {
 		}
 		s.alerts = append(s.alerts, alert)
 	}
+}
+
+// replaceWith takes over the content of another store and returns the monitors
+// that were here before. The other store must not be used afterwards.
+func (s *MonitorStore) replaceWith(other *MonitorStore) map[string]Monitor {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	previous := s.byID
+	s.byID, s.byURL, s.checks = other.byID, other.byURL, other.checks
+	s.checkJobs, s.activeJobByMonitor = other.checkJobs, other.activeJobByMonitor
+	s.terminalJobOrder, s.terminalJobHead = other.terminalJobOrder, other.terminalJobHead
+	s.incidents, s.openIncidentByMonitor = other.incidents, other.openIncidentByMonitor
+	s.resolvedIncidentOrder, s.resolvedIncidentHead = other.resolvedIncidentOrder, other.resolvedIncidentHead
+	s.processedJobs, s.processedJobOrder, s.processedJobHead = other.processedJobs, other.processedJobOrder, other.processedJobHead
+	s.alerts = other.alerts
+	return previous
 }
 
 // loadState reads the sites. A damaged file must not silently become an empty

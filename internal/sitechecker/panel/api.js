@@ -1,4 +1,6 @@
 const REQUEST_TIMEOUT = 20_000;
+// A copy of the data can take a while over a slow connection.
+const TRANSFER_TIMEOUT = 10 * 60_000;
 const PAGE_SIZE = 100;
 
 export class ApiError extends Error {
@@ -14,24 +16,43 @@ export function whenSignedOut(callback) {
   onSignedOut = callback;
 }
 
-async function request(method, path, body) {
-  let response;
+async function send(method, path, body, timeout) {
+  const form = body instanceof FormData;
   try {
-    response = await fetch(`/api/v1${path}`, {
+    return await fetch(`/api/v1${path}`, {
       method,
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+      headers: body === undefined || form ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined || form ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch {
     throw new ApiError(0, 'unreachable', 'The server did not answer.');
   }
+}
+
+async function request(method, path, body, timeout = REQUEST_TIMEOUT) {
+  const response = await send(method, path, body, timeout);
   if (response.status === 204) return null;
   const payload = await response.json().catch(() => ({}));
   if (response.ok) return payload;
+  throw problem(response, payload, path);
+}
+
+function problem(response, payload, path) {
   const error = new ApiError(response.status, payload.error?.code || 'unknown', payload.error?.message || '');
   if (error.status === 401 && path !== '/session') onSignedOut();
-  throw error;
+  return error;
+}
+
+async function download(path, body) {
+  const response = await send('POST', path, body, TRANSFER_TIMEOUT);
+  if (!response.ok) throw problem(response, await response.json().catch(() => ({})), path);
+  const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') || '')?.[1] || 'site-checker.sitechecker';
+  try {
+    return { name, content: await response.blob() };
+  } catch {
+    throw new ApiError(0, 'unreachable', 'The connection was lost.');
+  }
 }
 
 const segment = encodeURIComponent;
@@ -67,6 +88,15 @@ export const api = {
   unacknowledge: (id) => request('DELETE', `/incidents/${segment(id)}/acknowledgement`),
   keepAwake: (enabled) => request('PUT', '/settings/keep-awake', { enabled }),
   startWithComputer: (enabled) => request('PUT', '/settings/start-with-computer', { enabled }),
+  connectHeartbeat: (url) => request('PUT', '/settings/heartbeat', { url }),
+  disconnectHeartbeat: () => request('DELETE', '/settings/heartbeat'),
+  exportData: (password) => download('/data/export', { password }),
+  importData(file, password) {
+    const form = new FormData();
+    form.append('password', password);
+    form.append('file', file);
+    return request('POST', '/data/import', form, TRANSFER_TIMEOUT);
+  },
   incidents: (status, limit, offset = 0) =>
     request('GET', `/incidents?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`),
   report({ from, to, buckets, ids = [] }) {

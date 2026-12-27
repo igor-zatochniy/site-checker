@@ -6,6 +6,7 @@ import { bars, closeButton, hidden, icons, offer, openDialog, say, shell } from 
 import { connected, openAlerts, trouble } from './alerts.js';
 import { absencesSince, absentText, coverage, dayAxis, dayOf, outagesSince, share, sharedDay, siteDay } from './day.js';
 import { openNote } from './note.js';
+import { hasCopies, openData } from './data.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
@@ -342,7 +343,8 @@ function firstRun() {
       h('p', {}, `Each site gets one check a minute. It counts as down after ${threshold()} failures in a row, so a short glitch does not wake anyone.`)),
     h('form', { class: 'panel', novalidate: true, onSubmit: (event) => { event.preventDefault(); add(first, changed); } },
       addressField(first, changed),
-      h('button', { type: 'submit', class: 'button big' }, first.busy ? 'Adding' : total > 1 ? `Watch ${total} sites` : 'Start watching')));
+      h('button', { type: 'submit', class: 'button big' }, first.busy ? 'Adding' : total > 1 ? `Watch ${total} sites` : 'Start watching'),
+      hasCopies() ? h('p', { class: 'hint' }, 'Moving from another computer? ', h('button', { type: 'button', class: 'link', onClick: openData }, 'Load a copy of your data')) : null));
 }
 
 // The way from the first site to the first happy client

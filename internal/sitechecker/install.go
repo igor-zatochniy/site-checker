@@ -27,6 +27,7 @@ const (
 	serverDataDir      = "/var/lib/site-checker"
 	serverServiceName  = "site-checker"
 	defaultServerPort  = 8080
+	defaultHTTPSPort   = 443
 
 	serverStartTime       = 30 * time.Second
 	serverCertificateTime = 90 * time.Second
@@ -41,6 +42,8 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+# The settings file wins over this line.
+Environment=DAILY_COPIES=true
 EnvironmentFile=` + serverSettingsPath + `
 ExecStart=` + serverProgramPath + `
 Restart=always
@@ -73,13 +76,16 @@ UMask=0077
 WantedBy=multi-user.target
 `
 
-const installHelp = `sudo site-checker install [--domain checks.example.com] [--behind-proxy] [--port 8080]
+const installHelp = `sudo site-checker install [--domain checks.example.com] [--behind-proxy | --https-port 8443] [--port 8080]
 
   --domain        the address of the panel. Site Checker gets a free certificate
                   from Let's Encrypt for it, whose terms you accept this way:
                   https://letsencrypt.org/repository/
   --behind-proxy  nginx, Caddy, or another web server on this machine already
                   answers on the ports 80 and 443 and takes care of HTTPS
+  --https-port    another program, such as a VPN, keeps the port 443. The address
+                  of the panel then ends with this port. The port 80 must still
+                  be free, because Let's Encrypt asks there
   --port          the port on this machine only, 8080 by default
 
 Without a domain the panel opens only on the server itself and through SSH.
@@ -90,6 +96,7 @@ and the password stay.
 type installChoice struct {
 	domain      string
 	behindProxy bool
+	httpsPort   int
 	port        int
 }
 
@@ -100,6 +107,7 @@ func parseInstallChoice(args []string, problems io.Writer) (installChoice, error
 	flags.Usage = func() { _, _ = io.WriteString(problems, installHelp) }
 	flags.StringVar(&choice.domain, "domain", "", "")
 	flags.BoolVar(&choice.behindProxy, "behind-proxy", false, "")
+	flags.IntVar(&choice.httpsPort, "https-port", 0, "")
 	flags.IntVar(&choice.port, "port", 0, "")
 	if err := flags.Parse(args); err != nil {
 		return choice, err
@@ -119,6 +127,12 @@ func parseInstallChoice(args []string, problems io.Writer) (installChoice, error
 	}
 	if choice.behindProxy && choice.domain == "" {
 		return refuse("With --behind-proxy, give the address of the panel too: --domain checks.example.com.")
+	}
+	if choice.behindProxy && choice.httpsPort != 0 {
+		return refuse("With --behind-proxy the other web server takes care of HTTPS, so --https-port has no use.")
+	}
+	if choice.httpsPort != 0 && choice.httpsPort != defaultHTTPSPort && (choice.httpsPort < 1024 || choice.httpsPort > 65535) {
+		return refuse("The port for HTTPS must be 443 or between 1024 and 65535.")
 	}
 	if choice.port != 0 && (choice.port < 1024 || choice.port > 65535) {
 		return refuse("The port must be between 1024 and 65535.")
@@ -217,11 +231,11 @@ func (s *serverInstaller) install(choice installChoice) error {
 	}
 	if domain := settings.get("HTTPS_DOMAIN"); domain != "" {
 		s.say("\n  Getting a certificate for %s ...\n", domain)
-		if err := s.reach("https://"+domain+"/healthz", serverCertificateTime); err != nil {
+		if err := s.reach("https://"+hostWithPort(domain, settings.httpsPort())+"/healthz", serverCertificateTime); err != nil {
 			s.say("\n  The panel is not open from the internet yet. Check two things:\n"+
 				"  - the domain %s leads to the address of this server;\n"+
-				"  - the firewall lets in the ports 80 and 443.\n"+
-				"  Site Checker keeps trying by itself. What it says: journalctl -u %s\n", domain, serverServiceName)
+				"  - the firewall lets in the ports 80 and %d.\n"+
+				"  Site Checker keeps trying by itself. What it says: journalctl -u %s\n", domain, settings.httpsPort(), serverServiceName)
 		}
 	}
 	s.describe(settings)
@@ -299,6 +313,13 @@ func (s *serverInstaller) checkPorts(before, settings serverSettings) error {
 		case slices.Contains(own, port) || s.freePort(port):
 		case port == settings.port():
 			return fmt.Errorf("another program uses the port %d. Choose another one, for example: --port %d", port, port+1)
+		case port == defaultHTTPSPort:
+			return fmt.Errorf("another program already answers on the port 443. If it is a web server such as nginx, let it pass the panel on:\n"+
+				"      sudo %[1]s install --domain %[2]s --behind-proxy\n"+
+				"  If it is something else, such as a VPN, give the panel a port of its own:\n"+
+				"      sudo %[1]s install --domain %[2]s --https-port 8443", os.Args[0], settings.get("HTTPS_DOMAIN"))
+		case port == settings.httpsPort():
+			return fmt.Errorf("another program uses the port %d. Choose another one, for example: --https-port %d", port, port+1)
 		default:
 			return fmt.Errorf("another program, such as nginx, already answers on the port %d. Let it pass the panel on:\n"+
 				"      sudo %s install --domain %s --behind-proxy", port, os.Args[0], settings.get("HTTPS_DOMAIN"))
@@ -381,7 +402,25 @@ func (c installChoice) apply(settings serverSettings) serverSettings {
 			settings = settings.set("HTTPS_DOMAIN", c.domain)
 		}
 	}
+	switch c.httpsPort {
+	case 0:
+	case defaultHTTPSPort:
+		settings = settings.set("HTTPS_ADDR", "")
+	default:
+		settings = settings.set("HTTPS_ADDR", ":"+strconv.Itoa(c.httpsPort))
+	}
+	if domain := settings.get("HTTPS_DOMAIN"); domain != "" && (c.domain != "" || c.httpsPort != 0) {
+		settings = settings.set("PANEL_URL", "https://"+hostWithPort(domain, settings.httpsPort()))
+	}
 	return settings
+}
+
+// hostWithPort leaves out the port that browsers use by themselves.
+func hostWithPort(host string, port int) string {
+	if port == defaultHTTPSPort {
+		return host
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func settingOf(line string) (name, value string) {
@@ -418,13 +457,21 @@ func (s serverSettings) set(name, value string) serverSettings {
 
 // port is where the program answers on the server itself.
 func (s serverSettings) port() int {
-	_, text, err := net.SplitHostPort(s.get("HEALTH_ADDR"))
+	return s.portOf("HEALTH_ADDR", defaultServerPort)
+}
+
+func (s serverSettings) httpsPort() int {
+	return s.portOf("HTTPS_ADDR", defaultHTTPSPort)
+}
+
+func (s serverSettings) portOf(name string, usual int) int {
+	_, text, err := net.SplitHostPort(s.get(name))
 	if err != nil {
-		return defaultServerPort
+		return usual
 	}
 	port, err := strconv.Atoi(text)
 	if err != nil {
-		return defaultServerPort
+		return usual
 	}
 	return port
 }
@@ -432,7 +479,7 @@ func (s serverSettings) port() int {
 func (s serverSettings) ports() []int {
 	ports := []int{s.port()}
 	if s.get("HTTPS_DOMAIN") != "" {
-		ports = append(ports, 443, 80)
+		ports = append(ports, s.httpsPort(), s.portOf("HTTPS_REDIRECT_ADDR", 80))
 	}
 	return ports
 }

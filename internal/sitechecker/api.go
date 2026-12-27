@@ -33,6 +33,9 @@ type APIHandler struct {
 	telegram       *TelegramClient
 	keepAwake      *KeepAwake
 	autostart      autostart
+	keeper         *DataKeeper
+	dailyCopies    *DailyCopies
+	heartbeat      *Heartbeat
 	wrongKeys      chan struct{}
 	wrongKeyPause  time.Duration
 }
@@ -101,6 +104,10 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/settings", h.requireAPIKey(h.getSettings))
 	mux.HandleFunc("PUT /api/v1/settings/keep-awake", h.requireAPIKey(h.changeKeepAwake))
 	mux.HandleFunc("PUT /api/v1/settings/start-with-computer", h.requireAPIKey(h.changeAutostart))
+	mux.HandleFunc("PUT /api/v1/settings/heartbeat", h.requireAPIKey(h.connectHeartbeat))
+	mux.HandleFunc("DELETE /api/v1/settings/heartbeat", h.requireAPIKey(h.disconnectHeartbeat))
+	mux.HandleFunc("POST /api/v1/data/export", h.requireAPIKey(h.exportData))
+	mux.HandleFunc("POST /api/v1/data/import", h.requireAPIKey(h.importData))
 	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
 	mux.HandleFunc("PUT /api/v1/alerts/telegram", h.requireAPIKey(h.connectTelegram))
 	mux.HandleFunc("DELETE /api/v1/alerts/telegram", h.requireAPIKey(h.disconnectTelegram))

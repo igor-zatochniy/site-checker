@@ -249,6 +249,7 @@ func desktopConfig(dir string, port int) (Config, error) {
 		"API_KEY", "DATABASE_URL", "RABBITMQ_URL", "RETENTION_ENABLED", "ENABLE_PPROF", "RUN_MIGRATIONS",
 		"URLS_FILE", "SEED_URLS_FILE", "SEED_DEFAULT_LINKS",
 		"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ALERT_WEBHOOK_URL", "PANEL_ENABLED", "PANEL_URL", "HTTPS_DOMAIN",
+		"DAILY_COPIES", "DAILY_COPIES_PASSWORD",
 	} {
 		if err := os.Unsetenv(name); err != nil {
 			return Config{}, err

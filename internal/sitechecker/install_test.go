@@ -146,6 +146,56 @@ func TestInstallAgainKeepsSettings(t *testing.T) {
 	}
 }
 
+// A VPN often keeps the port 443. The panel then lives on a port of its own.
+func TestInstallNextToAVPN(t *testing.T) {
+	server := newPracticeServer(t)
+	server.taken[443] = true
+	expect := func(address, panel string) {
+		t.Helper()
+		settings, err := server.readSettings()
+		if err != nil || settings.get("HTTPS_ADDR") != address || settings.get("PANEL_URL") != panel || settings.get("HTTPS_DOMAIN") != "checks.example.com" {
+			t.Fatalf("settings = %s, error = %v", settings, err)
+		}
+	}
+	reached := ""
+	server.reach = func(address string, _ time.Duration) error {
+		reached = address
+		return nil
+	}
+	if err := server.install(installChoice{domain: "checks.example.com", httpsPort: 9443}); err != nil {
+		t.Fatal(err)
+	}
+	expect(":9443", "https://checks.example.com:9443")
+	if reached != "https://checks.example.com:9443/healthz" || !strings.Contains(server.said.String(), "https://checks.example.com:9443\n") {
+		t.Fatalf("asked %s and said:\n%s", reached, server.said)
+	}
+
+	// An update keeps the port and does not stumble over the VPN, even while the
+	// service is stopped.
+	server.taken[9443], server.taken[80] = true, true
+	for _, choice := range []installChoice{{}, {domain: "checks.example.com"}} {
+		if err := server.install(choice); err != nil {
+			t.Fatal(err)
+		}
+		expect(":9443", "https://checks.example.com:9443")
+	}
+	server.active, server.taken = false, map[int]bool{443: true}
+	if err := server.install(installChoice{}); err != nil {
+		t.Fatal(err)
+	}
+	server.active, server.taken = false, map[int]bool{443: true, 9443: true}
+	if err := server.install(installChoice{}); err == nil || !strings.Contains(err.Error(), "--https-port 9444") {
+		t.Fatalf("error = %v", err)
+	}
+
+	// The VPN is gone, and the usual port is free.
+	server.taken = map[int]bool{}
+	if err := server.install(installChoice{httpsPort: 443}); err != nil {
+		t.Fatal(err)
+	}
+	expect("", "https://checks.example.com")
+}
+
 func TestInstallExplainsWhatIsInTheWay(t *testing.T) {
 	for name, test := range map[string]struct {
 		prepare func(*practiceServer)
@@ -155,6 +205,7 @@ func TestInstallExplainsWhatIsInTheWay(t *testing.T) {
 		"not the administrator": {func(s *practiceServer) { s.isRoot = func() bool { return false } }, installChoice{}, "sudo"},
 		"no systemd":            {func(s *practiceServer) { _ = os.RemoveAll(s.path("/run/systemd")) }, installChoice{}, "Docker"},
 		"a web server":          {func(s *practiceServer) { s.taken[443] = true }, installChoice{domain: "checks.example.com"}, "--behind-proxy"},
+		"a VPN":                 {func(s *practiceServer) { s.taken[443] = true }, installChoice{domain: "checks.example.com"}, "--https-port 8443"},
 		"a port taken by others": {func(s *practiceServer) {
 			_ = s.install(installChoice{})
 			s.taken[9000] = true
@@ -213,6 +264,9 @@ func TestInstallChoice(t *testing.T) {
 		"an IP address":         {[]string{"--domain", "192.0.2.10"}, false},
 		"a path":                {[]string{"--domain", "example.com/checks"}, false},
 		"a low port":            {[]string{"--port", "80"}, false},
+		"next to a VPN":         {[]string{"--domain", "checks.example.com", "--https-port", "9443"}, true},
+		"a low HTTPS port":      {[]string{"--domain", "checks.example.com", "--https-port", "80"}, false},
+		"two ways for HTTPS":    {[]string{"--domain", "checks.example.com", "--https-port", "9443", "--behind-proxy"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseInstallChoice(test.args, io.Discard); (err == nil) != test.valid {

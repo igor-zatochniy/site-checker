@@ -2,9 +2,10 @@ import { h, patch } from './dom.js';
 import { api, whenSignedOut } from './api.js';
 import * as format from './format.js';
 import { state, changed, onChange, onDesktop, refresh, statusOf } from './store.js';
-import { hush, onLeave, onSearch, setNotice, setTopAction } from './parts.js';
+import { hush, onLeave, onSearch, setNotice, setTools, setTopAction } from './parts.js';
 import { openCommands } from './command.js';
 import { alertsNotice } from './alerts.js';
+import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { loginView } from './login.js';
 import { openAdd, sitesView } from './sites.js';
 import { load as loadSite, siteView } from './site.js';
@@ -95,6 +96,10 @@ onLeave(async () => {
 
 setNotice(alertsNotice);
 onSearch(() => openCommands(navigate));
+setTools(() => [
+  hasCopies() ? h('button', { type: 'button', class: 'link', onClick: openData }, 'Your data') : null,
+  canBeWatched() ? h('button', { type: 'button', class: 'link', onClick: openWatch }, 'Watch this server') : null,
+]);
 setTopAction(() => (state.overview?.items.length ? h('button', { type: 'button', class: 'button', onClick: openAdd }, 'Add sites') : null));
 
 document.addEventListener('click', (event) => {

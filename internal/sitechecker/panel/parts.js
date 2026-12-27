@@ -57,6 +57,7 @@ export function shell(section, content, { banner = null } = {}) {
     h('footer', { class: 'wrap foot' },
       h('span', {}, `Site Checker ${state.settings?.version || ''}`.trim()),
       state.settings?.contact ? h('a', { href: contactLink('Hello! I use Site Checker and have a question: '), target: '_blank', rel: 'noopener' }, `Help from ${contactName()}`) : null,
+      tools(),
       state.overview?.items.length ? h('button', { type: 'button', class: 'link', onClick: () => search() }, 'Search and actions', h('span', { class: 'for-keyboard' }, `, ${/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'} K`)) : null,
       state.authRequired ? h('button', { type: 'button', class: 'link', onClick: () => leave() }, 'Sign out') : null));
 }
@@ -71,6 +72,7 @@ function unreachable(banner) {
 
 let topAction = () => null;
 let notice = () => null;
+let tools = () => null;
 let leave = () => {};
 let search = () => {};
 export function setTopAction(view) {
@@ -78,6 +80,9 @@ export function setTopAction(view) {
 }
 export function setNotice(view) {
   notice = view;
+}
+export function setTools(view) {
+  tools = view;
 }
 export function onSearch(callback) {
   search = callback;

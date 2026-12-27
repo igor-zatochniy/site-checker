@@ -71,6 +71,8 @@ var configEnvKeys = []string{
 	"RESOLVED_INCIDENT_RETENTION",
 	"USER_AGENT",
 	"ENABLE_PPROF",
+	"DAILY_COPIES",
+	"DAILY_COPIES_PASSWORD",
 }
 
 func cleanConfigEnv(t *testing.T) {
@@ -708,5 +710,33 @@ func TestLoadConfigAcceptsOverrides(t *testing.T) {
 	}
 	if _, ok := cfg.AllowedPorts[8443]; !ok {
 		t.Fatalf("port 8443 is not allowed")
+	}
+}
+
+func TestLoadConfigValidatesDailyCopies(t *testing.T) {
+	for name, test := range map[string]struct {
+		set   map[string]string
+		valid bool
+	}{
+		"files and a key":       {map[string]string{"STORAGE_TYPE": "file", "DATA_DIR": "/data"}, true},
+		"a password of its own": {map[string]string{"STORAGE_TYPE": "file", "DATA_DIR": "/data", "APP_ENV": "local", "AUTH_DISABLED": "true", "API_KEY": "", "DAILY_COPIES_PASSWORD": "long enough"}, true},
+		"no password":           {map[string]string{"STORAGE_TYPE": "file", "DATA_DIR": "/data", "APP_ENV": "local", "AUTH_DISABLED": "true", "API_KEY": ""}, false},
+		"a short password":      {map[string]string{"STORAGE_TYPE": "file", "DATA_DIR": "/data", "DAILY_COPIES_PASSWORD": "short"}, false},
+		"no files":              {map[string]string{"STORAGE_TYPE": "memory", "APP_ENV": "local"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cleanConfigEnv(t)
+			t.Setenv("DAILY_COPIES", "true")
+			for name, value := range test.set {
+				t.Setenv(name, value)
+			}
+			cfg, err := LoadConfig()
+			if (err == nil) != test.valid {
+				t.Fatalf("error = %v, want valid = %t", err, test.valid)
+			}
+			if err == nil && (!cfg.DailyCopies || len(cfg.DailyCopiesPassword) < minCopyPasswordLength) {
+				t.Fatalf("daily copies = %t, password of %d characters", cfg.DailyCopies, len(cfg.DailyCopiesPassword))
+			}
+		})
 	}
 }
