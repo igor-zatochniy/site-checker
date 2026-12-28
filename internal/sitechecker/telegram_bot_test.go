@@ -75,6 +75,9 @@ func (f *fakeTelegram) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "sendPhoto":
 		_ = r.ParseMultipartForm(1 << 20)
 		f.note(&f.sent, r.FormValue("caption"))
+	case "sendDocument":
+		_ = r.ParseMultipartForm(1 << 20)
+		f.note(&f.sent, "document "+r.MultipartForm.File["document"][0].Filename)
 	case "sendMessage", "editMessageText":
 		var message telegramMessage
 		_ = json.NewDecoder(r.Body).Decode(&message)
@@ -141,6 +144,11 @@ func startTestBot(t *testing.T, fake *fakeTelegram) (*TelegramBot, AlertChannels
 	client.baseURL = server.URL
 	sender := NewTelegramSender(testTelegramToken, "42", "", client)
 	sender.monitors = handler.service
+	return runTestBot(t, server, sender)
+}
+
+func runTestBot(t *testing.T, server *httptest.Server, sender *TelegramSender) (*TelegramBot, AlertChannels) {
+	t.Helper()
 	bot := NewTelegramBot(slog.New(slog.DiscardHandler))
 	bot.firstPause, bot.conflictPause = time.Millisecond, time.Millisecond
 
@@ -271,7 +279,7 @@ func TestTelegramBotAnswersWhatWasAsked(t *testing.T) {
 	startTestBot(t, fake)
 	fake.wait(t, 4)
 	for _, test := range []struct{ updates, want string }{
-		{`[{"update_id":1,"message":{"text":"/invite",` + fromOurs + `}}]`, "knows only two commands"},
+		{`[{"update_id":1,"message":{"text":"/invite",` + fromOurs + `}}]`, "does not know such a command"},
 		{`[{"update_id":2,"message":{"text":"/help",` + fromOurs + `}}]`, "looks after your sites"},
 		{`[{"update_id":3,"message":{"text":"/start",` + fromOurs + `}}]`, "Site Checker is connected"},
 		{`[{"update_id":4,"message":{"text":"/status",` + fromOurs + `}},{"update_id":5,"message":{"text":"thanks",` + fromOurs + `}}]`, "no sites yet"},
@@ -400,10 +408,12 @@ func TestTelegramBotWritesToTheClient(t *testing.T) {
 }
 
 func TestTelegramTextsFitTheirLimits(t *testing.T) {
-	if length := telegramLength(telegramDescription); length > 512 {
-		t.Errorf("the description takes %d characters", length)
-	}
-	if length := telegramLength(telegramShortDescription); length > 120 {
-		t.Errorf("the short description takes %d characters", length)
+	for _, language := range botLanguages {
+		if length := telegramLength(language.about); length > 512 {
+			t.Errorf("the description in %s takes %d characters", language.Code, length)
+		}
+		if length := telegramLength(language.aboutShort); length > 120 {
+			t.Errorf("the short description in %s takes %d characters", language.Code, length)
+		}
 	}
 }

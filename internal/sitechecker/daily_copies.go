@@ -99,7 +99,7 @@ func (d *DailyCopies) look(ctx context.Context, now time.Time) {
 	if err != nil {
 		d.logger.Error("There is no copy of the data today, trying again soon", "error", err)
 		if tell && d.tell != nil {
-			if err := d.tell(ctx, "The checks go on, but today's copy of the data was not saved: "+err.Error()); err != nil {
+			if err := d.tell(ctx, err.Error()); err != nil {
 				d.logger.Warn("The message about the missing copy did not arrive", "error", err)
 			}
 		}

@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { icons, hidden, openDialog } from './parts.js';
-import { check, LABELS, openAdd, rows, setEnabled, take } from './sites.js';
+import { check, LABELS, openAdd, pauseForAnHour, rows, setEnabled, take } from './sites.js';
 import { connected, openAlerts } from './alerts.js';
 import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { openNote } from './note.js';
@@ -33,6 +33,7 @@ function siteActions(row, go) {
     paused ? null : { text: 'Check it now', run: () => check([row]) },
     { text: 'Write a note for the client', run: () => openNote(row.monitor) },
     { text: 'Open the client report', run: () => go(`/report?sites=${row.id}`) },
+    paused ? null : { text: 'Pause for an hour', run: () => pauseForAnHour(row) },
     { text: paused ? 'Resume the checks' : 'Pause the checks', run: () => setEnabled([row], paused) },
   ].filter(Boolean);
 }

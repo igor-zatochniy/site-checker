@@ -17,6 +17,8 @@ type MonitorService struct {
 	opinion     *SecondOpinion
 	absences    *AbsenceLog
 	clients     *Clients
+	reports     *Reports
+	bot         *BotSettings
 	logger      *slog.Logger
 }
 

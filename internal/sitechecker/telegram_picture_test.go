@@ -11,7 +11,7 @@ import (
 func TestTelegramBannerShowsChecks(t *testing.T) {
 	checks := []CheckPoint{{Success: true, LatencyMS: 100}, {Success: true, LatencyMS: 400}, {Success: false}}
 	for banner, colors := range telegramBannerBars {
-		content, err := banner.draw(0, checks)
+		content, err := banner.draw("en", 0, checks)
 		if err != nil {
 			t.Fatalf("%s: %v", banner, err)
 		}
@@ -44,18 +44,27 @@ func TestTelegramBannerShowsChecks(t *testing.T) {
 }
 
 func TestTelegramBannerNamesTheNumberOfSites(t *testing.T) {
-	for _, banner := range []telegramBanner{telegramBannerDown, telegramBannerStillDown, telegramBannerUp, telegramBannerAllUp} {
-		seen := make(map[string]int)
-		for count := range 12 {
-			content, err := banner.draw(count, nil)
-			if err != nil {
-				t.Fatalf("%s for %d sites: %v", banner, count, err)
+	seen := make(map[string]int)
+	banners := []telegramBanner{telegramBannerDown, telegramBannerStillDown, telegramBannerUp, telegramBannerAllUp}
+	for _, language := range botLanguages {
+		for _, banner := range banners {
+			for count := range 12 {
+				content, err := banner.draw(language.Code, count, nil)
+				if err != nil {
+					t.Fatalf("%s for %d sites in %s: %v", banner, count, language.Code, err)
+				}
+				seen[string(content)]++
 			}
-			seen[string(content)]++
+			if count := seen[string(must(banner.draw(language.Code, 0, nil)))]; count != 4 {
+				t.Errorf("%s in %s looks the same for %d numbers, want 0, 1, 10, and 11", banner, language.Code, count)
+			}
 		}
-		if len(seen) != 9 || seen[string(must(banner.draw(0, nil)))] != 4 {
-			t.Errorf("%s has %d different pictures, want one for each number from 2 to 9 and one without a number", banner, len(seen))
+		for _, banner := range []telegramBanner{telegramBannerConnected, telegramBannerFailing} {
+			seen[string(must(banner.draw(language.Code, 0, nil)))]++
 		}
+	}
+	if want := len(botLanguages) * (len(banners)*9 + 2); len(seen) != want {
+		t.Errorf("there are %d different pictures, want %d", len(seen), want)
 	}
 }
 
@@ -68,11 +77,11 @@ func must(content []byte, err error) []byte {
 
 func TestTelegramBannerWithoutChecks(t *testing.T) {
 	for _, banner := range []telegramBanner{telegramBannerConnected, telegramBannerUp} {
-		if content, err := banner.draw(0, nil); err != nil || len(content) == 0 {
+		if content, err := banner.draw("en", 0, nil); err != nil || len(content) == 0 {
 			t.Errorf("%s: %d bytes, error = %v", banner, len(content), err)
 		}
 	}
-	if _, err := telegramBanner("missing").draw(0, nil); err == nil {
+	if _, err := telegramBanner("missing").draw("en", 0, nil); err == nil {
 		t.Error("a missing banner has no error")
 	}
 }

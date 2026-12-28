@@ -29,9 +29,6 @@ const (
 	telegramCommandUnknown = "unknown"
 	telegramCommandTake    = "take"
 	telegramCommandNote    = "note"
-
-	telegramDescription      = "Site Checker looks after your sites around the clock. It writes here when a site goes down and when it is back.\n\n/status shows how your sites are doing right now."
-	telegramShortDescription = "Tells you when a site goes down and when it is back. Works with Site Checker."
 )
 
 type telegramCommand struct {
@@ -39,38 +36,46 @@ type telegramCommand struct {
 	Description string `json:"description"`
 }
 
-var telegramCommands = []telegramCommand{
+// menu lists the commands that work here, for the menu of the bot.
+func (l *botLanguage) menu(reports bool) []telegramCommand {
+	var commands []telegramCommand
+	for index, name := range []string{telegramCommandStatus, telegramCommandSites, telegramCommandReport, telegramCommandSettings, telegramCommandHelp} {
+		if name != telegramCommandReport || reports {
+			commands = append(commands, telegramCommand{Command: name, Description: l.commands[index]})
+		}
+	}
+	return commands
+}
+
+// oldTelegramCommands are the menu of the bot before version 0.10.
+var oldTelegramCommands = []telegramCommand{
 	{Command: telegramCommandStatus, Description: "How your sites are doing now"},
 	{Command: telegramCommandHelp, Description: "What this bot does"},
 }
 
-var (
-	telegramSitesButton = telegramButton{Text: "Show my sites", CallbackData: telegramCommandStatus, Style: telegramStyleMain}
-	telegramTakeButton  = telegramButton{Text: "I am on it", CallbackData: telegramCommandTake, Style: telegramStyleMain}
-)
-
-func telegramWelcomeCard() telegramCard {
+func (w telegramWriter) welcomeCard() telegramCard {
 	return telegramCard{
-		banner:  telegramBannerConnected,
-		text:    "✅ <b>Site Checker is connected</b>\nMessages about your sites will arrive in this chat. Send /status at any time to see how they are doing.",
-		buttons: []telegramButton{telegramSitesButton},
+		banner:   telegramBannerConnected,
+		language: w.Code,
+		text:     w.welcome,
+		buttons:  []telegramButton{{Text: w.sites, CallbackData: telegramCommandStatus, Style: telegramStyleMain}},
 	}
 }
 
-// The next two have no picture: a big "Connected" says nothing to a person who
-// asked for something else.
-func telegramHelpCard() telegramCard {
-	return telegramCard{
-		text: "<b>This bot looks after your sites</b>\nIt writes here when a site goes down and when it is back.\n\n" +
-			"/status shows how your sites are doing now.\n\nTo add or change sites, open Site Checker.",
-		buttons: []telegramButton{telegramSitesButton},
+// helpCard has no picture: a big "Connected" says nothing to a person who asked
+// for something else. Known is false after a command that does not exist.
+func (w telegramWriter) helpCard(known, reports bool) telegramCard {
+	var lines []string
+	for _, command := range w.menu(reports) {
+		lines = append(lines, "/"+command.Command+" – "+lowerFirst(command.Description))
 	}
-}
-
-func telegramUnknownCard() telegramCard {
+	text := w.help
+	if !known {
+		text = w.unknown
+	}
 	return telegramCard{
-		text:    "<b>This bot knows only two commands</b>\n/status shows how your sites are doing now.\n/help tells what this bot does.",
-		buttons: []telegramButton{telegramSitesButton},
+		text:    fmt.Sprintf(text, strings.Join(lines, "\n")),
+		buttons: []telegramButton{{Text: w.sites, CallbackData: telegramCommandStatus, Style: telegramStyleMain}},
 	}
 }
 
@@ -128,6 +133,7 @@ func (b *TelegramBot) Run(ctx context.Context) {
 func (b *TelegramBot) serve(ctx context.Context, sender *TelegramSender) {
 	defer sender.listens.Store(false)
 	chat := telegramConversation{sender: sender, logger: b.logger}
+	defer chat.work.Wait()
 	pause, conflicts, reachable := b.firstPause, 0, true
 	for ctx.Err() == nil {
 		err := chat.next(ctx)
@@ -215,6 +221,10 @@ type telegramConversation struct {
 	bot    telegramUser
 	offset int64
 	caught bool
+	// Dressed is the language that the bot shows itself in.
+	dressed string
+	// Work goes on while the bot listens, such as a check of a site.
+	work sync.WaitGroup
 }
 
 // next introduces the bot or waits for the next messages and answers them.
@@ -224,7 +234,10 @@ func (c *telegramConversation) next(ctx context.Context) error {
 		if err := s.call(ctx, s.token, "getMe", struct{}{}, &c.bot); err != nil {
 			return err
 		}
-		if err := s.dressUp(ctx, c.bot); err != nil && ctx.Err() == nil {
+	}
+	if language := s.settings.language(); c.dressed != language.Code {
+		c.dressed = language.Code
+		if err := s.dressUp(ctx, c.bot, language); err != nil && ctx.Err() == nil {
 			c.logger.Warn("Telegram bot did not get the whole look of Site Checker", "error", err)
 		}
 	}
@@ -273,6 +286,9 @@ func (c *telegramConversation) commandIn(ctx context.Context, update telegramUpd
 			c.note(ctx, callback, details)
 			return ""
 		}
+		if c.menu(ctx, callback) {
+			return ""
+		}
 		c.answerTap(ctx, callback, "")
 		if callback.Data == telegramCommandStatus {
 			return telegramCommandStatus
@@ -295,6 +311,7 @@ func (c *telegramConversation) answerTap(ctx context.Context, tap *telegramTap, 
 // take is the answer to "I am on it": no more reminders about the outages
 // that the message told about.
 func (c *telegramConversation) take(ctx context.Context, tap *telegramTap) {
+	w := c.sender.writer()
 	repo, err := c.sender.monitors.acknowledgements()
 	var taken, earlier []Incident
 	person := ""
@@ -310,20 +327,20 @@ func (c *telegramConversation) take(ctx context.Context, tap *telegramTap) {
 	}
 	if err != nil {
 		c.logger.Warn("An outage was not acknowledged", "error", err)
-		c.answerTap(ctx, tap, "This was not saved. Try again in a minute.")
+		c.answerTap(ctx, tap, w.notSaved)
 		return
 	}
 	c.removeTakeButton(ctx, tap.Message)
 	switch {
 	case len(taken) > 0:
 		c.answerTap(ctx, tap, "")
-		if err := c.sender.show(ctx, telegramTakenCard(len(taken), person)); err != nil && ctx.Err() == nil {
+		if err := c.sender.show(ctx, w.takenCard(len(taken), person)); err != nil && ctx.Err() == nil {
 			c.logger.Warn("Telegram bot did not answer", "command", telegramCommandTake, "error", err)
 		}
 	case len(earlier) > 0:
-		c.answerTap(ctx, tap, cmp.Or(earlier[0].AcknowledgedBy, "Somebody")+" is on it already.")
+		c.answerTap(ctx, tap, fmt.Sprintf(w.taken, cmp.Or(earlier[0].AcknowledgedBy, w.somebody)))
 	default:
-		c.answerTap(ctx, tap, "Nothing to do: this is over already.")
+		c.answerTap(ctx, tap, w.over)
 	}
 }
 
@@ -343,15 +360,15 @@ func (c *telegramConversation) removeTakeButton(ctx context.Context, message *te
 	}, nil)
 }
 
-func telegramTakenCard(sites int, person string) telegramCard {
-	who, what := "You are on it", "the site is back"
+func (w telegramWriter) takenCard(sites int, person string) telegramCard {
+	who, what := w.youTook, w.untilOne
 	if person != "" {
-		who = html.EscapeString(person) + " is on it"
+		who = fmt.Sprintf(w.personTook, html.EscapeString(person))
 	}
 	if sites > 1 {
-		what = "the sites are back"
+		what = w.untilAll
 	}
-	return telegramCard{text: fmt.Sprintf("👍 <b>%s</b>\nNo more messages until %s.", who, what), silent: true}
+	return telegramCard{text: "👍 <b>" + who + "</b>\n" + what, silent: true}
 }
 
 // isOurs keeps the sites private: anyone can find a bot by its name.
@@ -382,7 +399,7 @@ func telegramCommandOf(text, username string, private bool) string {
 		return ""
 	}
 	switch name = strings.ToLower(name); name {
-	case telegramCommandStart, telegramCommandStatus, telegramCommandHelp:
+	case telegramCommandStart, telegramCommandStatus, telegramCommandHelp, telegramCommandSites, telegramCommandReport, telegramCommandSettings:
 		return name
 	}
 	// In a group the command can belong to another bot.
@@ -393,22 +410,34 @@ func telegramCommandOf(text, username string, private bool) string {
 }
 
 func (c *telegramConversation) answer(ctx context.Context, command string) error {
+	s := c.sender
+	writer, reports := s.writer(), s.monitors.reports != nil
+	var card telegramCard
+	var err error
 	switch command {
 	case telegramCommandStatus:
-		card, err := c.sender.statusCard(ctx)
-		if err != nil {
-			return errors.Join(err, c.sender.show(ctx, telegramCard{text: "⚠️ <b>Site Checker cannot read its data now</b>\nTry again in a minute."}))
-		}
-		return c.sender.show(ctx, card)
+		card, err = s.statusCard(ctx)
+	case telegramCommandSites:
+		card, err = s.sitesMenu(ctx, 0)
 	case telegramCommandStart:
-		return c.sender.show(ctx, telegramWelcomeCard())
+		card = writer.welcomeCard()
+	case telegramCommandSettings:
+		card = s.settingsMenu()
 	case telegramCommandHelp:
-		return c.sender.show(ctx, telegramHelpCard())
+		card = writer.helpCard(true, reports)
 	case telegramCommandUnknown:
-		return c.sender.show(ctx, telegramUnknownCard())
+		card = writer.helpCard(false, reports)
+	case telegramCommandReport:
+		if card = writer.helpCard(false, false); reports {
+			card, err = s.reportsMenu(0)
+		}
 	default:
 		return nil
 	}
+	if err != nil {
+		return errors.Join(err, s.show(ctx, telegramCard{text: writer.noData}))
+	}
+	return s.show(ctx, card)
 }
 
 // patient returns a client for a request that Telegram holds open.
@@ -419,9 +448,10 @@ func (c *TelegramClient) patient(wait time.Duration) *TelegramClient {
 }
 
 // dressUp gives a new bot a picture, a description, and a menu. Whatever the
-// owner has set in @BotFather stays.
-func (s *TelegramSender) dressUp(ctx context.Context, bot telegramUser) error {
-	return errors.Join(s.setPhoto(ctx, bot), s.setTexts(ctx), s.setCommands(ctx))
+// owner has set in @BotFather stays, and only the words of Site Checker change
+// with the language.
+func (s *TelegramSender) dressUp(ctx context.Context, bot telegramUser, language *botLanguage) error {
+	return errors.Join(s.setPhoto(ctx, bot), s.setTexts(ctx, language), s.setCommands(ctx, language))
 }
 
 func (s *TelegramSender) setPhoto(ctx context.Context, bot telegramUser) error {
@@ -445,36 +475,45 @@ func (s *TelegramSender) setPhoto(ctx context.Context, bot telegramUser) error {
 	return nil
 }
 
-func (s *TelegramSender) setTexts(ctx context.Context) error {
+func (s *TelegramSender) setTexts(ctx context.Context, language *botLanguage) error {
 	var errs []error
-	for _, text := range []struct{ get, set, field, value string }{
-		{"getMyDescription", "setMyDescription", "description", telegramDescription},
-		{"getMyShortDescription", "setMyShortDescription", "short_description", telegramShortDescription},
+	for _, text := range []struct {
+		get, set, field string
+		value           func(*botLanguage) string
+	}{
+		{"getMyDescription", "setMyDescription", "description", func(l *botLanguage) string { return l.about }},
+		{"getMyShortDescription", "setMyShortDescription", "short_description", func(l *botLanguage) string { return l.aboutShort }},
 	} {
 		var current map[string]string
 		if err := s.call(ctx, s.token, text.get, struct{}{}, &current); err != nil {
 			errs = append(errs, fmt.Errorf("read the description of the bot: %w", err))
 			continue
 		}
-		if current[text.field] != "" {
+		present, wanted := current[text.field], text.value(language)
+		ours := present == "" || slices.ContainsFunc(botLanguages, func(l *botLanguage) bool { return text.value(l) == present })
+		if !ours || present == wanted {
 			continue
 		}
-		if err := s.call(ctx, s.token, text.set, map[string]string{text.field: text.value}, nil); err != nil {
+		if err := s.call(ctx, s.token, text.set, map[string]string{text.field: wanted}, nil); err != nil {
 			errs = append(errs, fmt.Errorf("set the description of the bot: %w", err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *TelegramSender) setCommands(ctx context.Context) error {
+func (s *TelegramSender) setCommands(ctx context.Context, language *botLanguage) error {
 	var current []telegramCommand
 	if err := s.call(ctx, s.token, "getMyCommands", struct{}{}, &current); err != nil {
 		return fmt.Errorf("read the commands of the bot: %w", err)
 	}
-	if len(current) > 0 {
+	wanted := language.menu(s.monitors.reports != nil)
+	ours := len(current) == 0 || slices.Equal(current, oldTelegramCommands) || slices.ContainsFunc(botLanguages, func(l *botLanguage) bool {
+		return slices.Equal(current, l.menu(true)) || slices.Equal(current, l.menu(false))
+	})
+	if !ours || slices.Equal(current, wanted) {
 		return nil
 	}
-	if err := s.call(ctx, s.token, "setMyCommands", map[string]any{"commands": telegramCommands}, nil); err != nil {
+	if err := s.call(ctx, s.token, "setMyCommands", map[string]any{"commands": wanted}, nil); err != nil {
 		return fmt.Errorf("set the commands of the bot: %w", err)
 	}
 	return nil

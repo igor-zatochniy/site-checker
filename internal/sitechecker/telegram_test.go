@@ -226,7 +226,8 @@ func TestTelegramAlertCard(t *testing.T) {
 			buttons: []telegramButton{site},
 		}},
 	} {
-		if got := telegramAlertCard([]AlertPayload{test.payload}, test.panelURL, false); !reflect.DeepEqual(got, test.want) {
+		test.want.language = "en"
+		if got := writerIn("en", test.panelURL, false).alertCard([]AlertPayload{test.payload}); !reflect.DeepEqual(got, test.want) {
 			t.Errorf("%s:\n got %+v\nwant %+v", name, got, test.want)
 		}
 	}
@@ -269,7 +270,7 @@ func TestTelegramGroupCard(t *testing.T) {
 		"back one by one": {[]AlertPayload{event("shop", 0, back(45*time.Minute)), event("cafe", 0, back(44*time.Minute))}, telegramBannerUp,
 			"🟢 <b>2 sites are back up</b>\nThe longest outage took 45 minutes, since " + since + ".\n\n<blockquote>cafe.example: 44 minutes\nshop.example: 45 minutes</blockquote>"},
 	} {
-		card := telegramAlertCard(test.events, "", true)
+		card := writerIn("en", "", true).alertCard(test.events)
 		if card.text != test.text || card.banner != test.banner || card.count != 2 {
 			t.Errorf("%s:\n got %s %d %s\nwant %s 2 %s", name, card.banner, card.count, card.text, test.banner, test.text)
 		}
@@ -286,7 +287,7 @@ func TestTelegramGroupCard(t *testing.T) {
 	for index := range 200 {
 		many = append(many, event(fmt.Sprintf("a-rather-long-name-of-a-site-%03d", index), 0, nil))
 	}
-	card := telegramAlertCard(many, "", true)
+	card := writerIn("en", "", true).alertCard(many)
 	if length := telegramLength(card.text); length > 1024 || !strings.Contains(card.text, "<blockquote expandable>") || !strings.Contains(card.text, "\nand 1") {
 		t.Errorf("a long list takes %d characters: %s", length, card.text)
 	}
@@ -312,7 +313,7 @@ func TestTelegramSenderTellsAboutTheNextReminder(t *testing.T) {
 	if !strings.Contains(message.Text, "is still down") || !strings.HasSuffix(message.Text, "\nThe next reminder comes in 40 minutes.") {
 		t.Fatalf("text = %q", message.Text)
 	}
-	if rows := message.ReplyMarkup.Rows; len(rows) != 3 || rows[0][0] != telegramTakeButton || rows[1][0].Text != "Note for the client" || rows[2][0].Text != "See what happened" || rows[2][0].Style != "" {
+	if rows := message.ReplyMarkup.Rows; len(rows) != 4 || rows[0][0] != (telegramButton{Text: "I am on it", CallbackData: telegramCommandTake, Style: telegramStyleMain}) || rows[1][0].Text != "Check now" || rows[2][0].Text != "Note for the client" || rows[3][0].Text != "See what happened" || rows[3][0].Style != "" {
 		t.Fatalf("buttons = %+v", rows)
 	}
 }

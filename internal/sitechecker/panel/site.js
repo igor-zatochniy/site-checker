@@ -62,7 +62,7 @@ function headline(status, monitor, incident) {
 
 function summary(status, monitor, incident) {
   const last = format.time(monitor.last_checked_at);
-  if (status === 'paused') return 'No checks and no messages until you resume them';
+  if (status === 'paused') return monitor.resume_at ? `The checks go on by themselves ${format.when(format.time(monitor.resume_at))}` : 'No checks and no messages until you resume them';
   if (isLate(monitor)) return `${last ? `The last result came ${format.when(last)}` : 'No results so far'}. Restart Site Checker${onDesktop() ? '' : ' on the server'}`;
   if (status === 'new' || !last) return 'The result arrives in a few seconds';
   if (status === 'up' && format.time(monitor.only_here_since)) return `Answered other countries in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
@@ -100,6 +100,7 @@ async function apply(change, text, undo) {
   return true;
 }
 
+const pauseForAnHour = () => apply({ pause_minutes: 60 }, 'Checks are paused for an hour.', { enabled: true });
 const setEnabled = (enabled) => apply({ enabled }, enabled ? 'Checks are running again.' : 'Checks are paused. The history stays.', { enabled: !enabled });
 
 function askDelete(monitor, navigate) {
@@ -339,6 +340,7 @@ export function siteView(id, navigate) {
           status === 'paused' ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
           state.settings?.other_places && status !== 'paused' ? h('button', { type: 'button', class: 'button line', title: 'Open the site from other countries', onClick: () => openPlaces(monitor) }, 'Other countries') : null,
           h('button', { type: 'button', class: 'button line', onClick: () => openNote(monitor) }, 'Note for the client'),
+          status === 'paused' ? null : h('button', { type: 'button', class: 'button line', title: 'The checks go on by themselves afterwards', onClick: pauseForAnHour }, 'Pause for an hour'),
           h('button', { type: 'button', class: status === 'paused' ? 'button dark' : 'button line', onClick: () => setEnabled(status === 'paused') }, status === 'paused' ? 'Resume' : 'Pause'))),
       chart(status, monitor, text))),
     stats ? h('section', { class: 'numbers' }, h('dl', { class: 'wrap' },

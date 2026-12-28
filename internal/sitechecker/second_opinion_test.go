@@ -290,11 +290,11 @@ func TestOutageMessageNamesOtherPlaces(t *testing.T) {
 		"checks in a row.": nil,
 	} {
 		payload := AlertPayload{EventType: alertEventIncidentFailure, URL: "https://example.com/", Error: "timeout", ConsecutiveFailures: 3, AlertNumber: 1, StartedAt: now, CheckedAt: now, Elsewhere: places}
-		if card := telegramAlertCard([]AlertPayload{payload}, "", false); !strings.HasSuffix(card.text, want) {
+		if card := writerIn("en", "", false).alertCard([]AlertPayload{payload}); !strings.HasSuffix(card.text, want) {
 			t.Errorf("text = %q, want %q", card.text, want)
 		}
 		payload.AlertNumber = 2
-		if card := telegramAlertCard([]AlertPayload{payload}, "", false); !strings.HasSuffix(card.text, "checks in a row.") {
+		if card := writerIn("en", "", false).alertCard([]AlertPayload{payload}); !strings.HasSuffix(card.text, "checks in a row.") {
 			t.Errorf("a reminder repeats old news: %q", card.text)
 		}
 	}

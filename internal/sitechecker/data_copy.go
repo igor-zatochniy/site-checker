@@ -262,6 +262,9 @@ func (k *DataKeeper) Import(from io.Reader, password string) (CopyAbout, error) 
 			k.logger.Error("Telegram from the copy is not connected", "error", err)
 		}
 	}
+	if err := k.service.bot.reload(); err != nil {
+		k.logger.Error("The settings of the bot are not those of the copy", "error", err)
+	}
 	if k.heartbeat != nil {
 		k.heartbeat.reload()
 	}
@@ -374,6 +377,9 @@ func (k *DataKeeper) mergeSettings(staging string) error {
 	}
 	if copied.Telegram != nil {
 		settings.Telegram = copied.Telegram
+		if copied.Bot != nil {
+			settings.Bot = copied.Bot
+		}
 	}
 	// A second computer must not send the signals of the first one.
 	if settings.Heartbeat == nil && !k.desktop {

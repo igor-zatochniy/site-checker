@@ -81,6 +81,8 @@ type Monitor struct {
 	// does not. OnlyHereError says what happens from here.
 	OnlyHereSince time.Time `json:"only_here_since,omitzero"`
 	OnlyHereError string    `json:"only_here_error,omitempty"`
+	// ResumeAt is set during a pause that ends by itself.
+	ResumeAt time.Time `json:"resume_at,omitzero"`
 }
 
 type CheckRecord struct {
@@ -205,7 +207,12 @@ type MonitorPatch struct {
 	ClientLanguage  *string `json:"client_language,omitempty"`
 	ExpectedText    *string `json:"expected_text,omitempty"`
 	SlowAfterMS     *int    `json:"slow_after_ms,omitempty"`
+	// PauseMinutes stops the checks, and they go on by themselves afterwards.
+	PauseMinutes *int `json:"pause_minutes,omitempty"`
 }
+
+// longestPause is a week. Whoever needs more turns the checks off.
+const longestPause = 7 * 24 * 60
 
 // apply returns the monitor with the changes and says whether its checks now
 // mean something else. Then what is known about the site no longer counts.
@@ -224,7 +231,16 @@ func (patch MonitorPatch) apply(monitor Monitor, policy *NetworkPolicy) (updated
 		updated.ExpectedStatus = *patch.ExpectedStatus
 	}
 	if patch.Enabled != nil {
-		updated.Enabled = *patch.Enabled
+		updated.Enabled, updated.ResumeAt = *patch.Enabled, time.Time{}
+	}
+	if patch.PauseMinutes != nil {
+		if *patch.PauseMinutes < 1 || *patch.PauseMinutes > longestPause {
+			return Monitor{}, false, fmt.Errorf("%w: pause_minutes must be between 1 and %d", ErrInvalidMonitor, longestPause)
+		}
+		if patch.Enabled != nil && *patch.Enabled {
+			return Monitor{}, false, fmt.Errorf("%w: pause_minutes and enabled do not go together", ErrInvalidMonitor)
+		}
+		updated.Enabled, updated.ResumeAt = false, time.Now().UTC().Add(time.Duration(*patch.PauseMinutes)*time.Minute)
 	}
 	if patch.ClientLanguage != nil {
 		updated.ClientLanguage = *patch.ClientLanguage
@@ -562,6 +578,14 @@ func (s *MonitorStore) ClaimDueJobsWithMaxAttempts(limit int, now time.Time, lea
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = defaultMaxJobAttempts
+	}
+
+	for id, monitor := range s.byID {
+		if !monitor.Enabled && !monitor.ResumeAt.IsZero() && !monitor.ResumeAt.After(now) {
+			monitor.Enabled, monitor.Status, monitor.ResumeAt = true, monitorStatusActive, time.Time{}
+			monitor.NextCheckAt, monitor.UpdatedAt = now, now
+			s.byID[id] = monitor
+		}
 	}
 
 	for jobID, job := range s.checkJobs {

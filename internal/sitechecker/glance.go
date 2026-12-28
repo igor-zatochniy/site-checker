@@ -61,7 +61,7 @@ func glanceAt(items []MonitorOverview, failureThreshold int, offline bool, now t
 		case sitePaused:
 			continue
 		case siteDown:
-			glance.down[item.Monitor.ID] = downSite{name: name, reason: siteFailure(item), since: item.OpenIncident.FirstFailureAt}
+			glance.down[item.Monitor.ID] = downSite{name: name, reason: botLanguages[0].failureOf(item), since: item.OpenIncident.FirstFailureAt}
 		case siteFailing:
 			failing = append(failing, name)
 		case siteUp:

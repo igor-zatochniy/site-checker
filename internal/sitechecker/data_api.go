@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -178,13 +179,14 @@ func (h *APIHandler) disconnectHeartbeat(w http.ResponseWriter, r *http.Request)
 	h.getSettings(w, r)
 }
 
-// tellInTelegram writes one plain message, if Telegram is connected.
-func (h *APIHandler) tellInTelegram(ctx context.Context, text string) error {
+// tellAboutCopy says in Telegram, if it is connected, why there is no copy of
+// the data today.
+func (h *APIHandler) tellAboutCopy(ctx context.Context, reason string) error {
 	sender := h.telegramSender()
 	if sender == nil {
 		return nil
 	}
-	return sender.sendWords(ctx, telegramCard{text: html.EscapeString(text)})
+	return sender.sendWords(ctx, telegramCard{text: html.EscapeString(fmt.Sprintf(sender.writer().copyMissing, reason))})
 }
 
 // telegramSender is nil if Telegram is not connected.

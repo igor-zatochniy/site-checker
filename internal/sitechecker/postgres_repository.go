@@ -208,6 +208,7 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 			domain_lookup_at = CASE WHEN $15 THEN $9 ELSE domain_lookup_at END,
 			only_here_since = $16,
 			only_here_error = $17,
+			resume_at = $19,
 			sent_warnings = $18,
 			last_status_code = CASE WHEN $10 THEN NULL ELSE last_status_code END,
 			last_latency_ms = CASE WHEN $10 THEN NULL ELSE last_latency_ms END,
@@ -218,7 +219,7 @@ func (r *PostgresMonitorRepository) Update(ctx context.Context, id string, patch
 	`, id, updated.URL, updated.IntervalSeconds, updated.TimeoutSeconds, updated.ExpectedStatus,
 		updated.Status, updated.Enabled, updated.NextCheckAt, updated.UpdatedAt, checkSemanticsChanged, updated.ClientLanguage,
 		updated.ExpectedText, updated.SlowAfterMS, nullableTime(updated.SlowSince), updated.URL != current.URL,
-		nullableTime(updated.OnlyHereSince), updated.OnlyHereError, sent.after(current, updated))
+		nullableTime(updated.OnlyHereSince), updated.OnlyHereError, sent.after(current, updated), nullableTime(updated.ResumeAt))
 
 	monitor, err := scanMonitor(row)
 	if isUniqueViolation(err) {
@@ -359,6 +360,15 @@ func (r *PostgresMonitorRepository) ClaimDueJobs(ctx context.Context, limit int,
 	}
 	if maxAttempts <= 0 {
 		maxAttempts = defaultMaxJobAttempts
+	}
+	// Pauses that are over. This is a statement of its own, so that it holds no
+	// locks while the rest looks for work.
+	if _, err := r.pool.Exec(ctx, `
+		UPDATE monitors
+		SET enabled = TRUE, status = $1, resume_at = NULL, next_check_at = now(), updated_at = now()
+		WHERE NOT enabled AND resume_at <= now()
+	`, monitorStatusActive); err != nil {
+		return nil, err
 	}
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -1385,7 +1395,7 @@ const monitorColumns = `id, url, interval_seconds, timeout_seconds, expected_sta
 			status, enabled, next_check_at, created_at, updated_at,
 			last_status_code, last_latency_ms, last_checked_at, last_error, client_language,
 			expected_text, slow_after_ms, slow_since, certificate_issued_at, certificate_expires_at,
-			domain, domain_expires_at, domain_checked_at, only_here_since, only_here_error`
+			domain, domain_expires_at, domain_checked_at, only_here_since, only_here_error, resume_at`
 
 func scanMonitor(row pgxScanner) (Monitor, error) {
 	var (
@@ -1395,7 +1405,7 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		checkedAt  sql.NullTime
 		lastError  string
 
-		slowSince, issuedAt, expiresAt, domainExpiresAt, domainCheckedAt, onlyHereSince sql.NullTime
+		slowSince, issuedAt, expiresAt, domainExpiresAt, domainCheckedAt, onlyHereSince, resumeAt sql.NullTime
 	)
 	err := row.Scan(
 		&monitor.ID,
@@ -1423,6 +1433,7 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 		&domainCheckedAt,
 		&onlyHereSince,
 		&monitor.OnlyHereError,
+		&resumeAt,
 	)
 	if err != nil {
 		return Monitor{}, err
@@ -1440,7 +1451,7 @@ func scanMonitor(row pgxScanner) (Monitor, error) {
 	monitor.SlowSince = slowSince.Time
 	monitor.CertificateIssuedAt, monitor.CertificateExpiresAt = issuedAt.Time, expiresAt.Time
 	monitor.DomainExpiresAt, monitor.DomainCheckedAt = domainExpiresAt.Time, domainCheckedAt.Time
-	monitor.OnlyHereSince = onlyHereSince.Time
+	monitor.OnlyHereSince, monitor.ResumeAt = onlyHereSince.Time, resumeAt.Time
 	return monitor, nil
 }
 

@@ -225,7 +225,7 @@ jobs:
       - name: Install it on this server, update it, and remove it
         run: |
           set -euo pipefail
-          trap 'sudo journalctl -u site-checker -n 40 --no-pager' ERR
+          trap 'sudo journalctl -u site-checker -n 40 --no-pager; sudo ss -ltnp' ERR
           sudo ./dist/site-checker-linux-amd64 install | tee installed.txt
           password="$(sed -n 's/^ *Password: *//p' installed.txt)"
           test "${#password}" -ge 24

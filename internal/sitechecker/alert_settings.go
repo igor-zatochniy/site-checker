@@ -21,6 +21,7 @@ type storedSettings struct {
 	Telegram  *storedTelegram  `json:"telegram,omitempty"`
 	Heartbeat *storedHeartbeat `json:"heartbeat,omitempty"`
 	Reports   *storedReports   `json:"reports,omitempty"`
+	Bot       *storedBot       `json:"bot,omitempty"`
 	KeepAwake bool             `json:"keep_awake,omitempty"`
 	// IconShown means that the person knows where the program is without a window.
 	IconShown bool `json:"icon_shown,omitempty"`
@@ -38,6 +39,7 @@ type AlertSettings struct {
 	path   string
 	cfg    Config
 	client *http.Client
+	bot    *BotSettings
 	apply  func(cfg Config)
 }
 
@@ -85,6 +87,7 @@ func (s *AlertSettings) ConnectTelegram(ctx context.Context, token, chatID strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sender := NewTelegramSender(token, chatID, s.cfg.PanelURL, NewTelegramClient(s.cfg.UserAgent, s.client))
+	sender.settings = s.bot
 	if err := sender.Send(ctx, AlertOutboxEvent{Payload: AlertPayload{EventType: alertEventTest, CheckedAt: time.Now().UTC()}}); err != nil {
 		return err
 	}

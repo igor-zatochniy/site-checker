@@ -75,7 +75,7 @@ func TestTelegramStatusCard(t *testing.T) {
 		"checks stopped": {[]MonitorOverview{site("a.example", 90, late), site("b.example", 0, paused)}, "",
 			"⚠️ <b>The checks have stopped</b>\nNo results since <tg-time unix=\"1798290000\" format=\"t\">13:00 UTC</tg-time>, so nobody knows how the sites are now. Restart Site Checker."},
 	} {
-		card := telegramStatusCard(test.items, 3, now)
+		card := writerIn("en", "", false).statusCard(test.items, 3, now)
 		if card.text != test.want || card.banner != test.banner {
 			t.Errorf("%s: banner %q\n got %q\nwant %q", name, card.banner, card.text, test.want)
 		}
@@ -94,7 +94,7 @@ func TestTelegramStatusFitsCaption(t *testing.T) {
 		}
 		items = append(items, item)
 	}
-	card := telegramStatusCard(items, 3, now)
+	card := writerIn("en", "", false).statusCard(items, 3, now)
 	if length := telegramLength(card.text); length > 1024 || length < 700 {
 		t.Fatalf("the caption takes %d characters", length)
 	}
@@ -113,7 +113,7 @@ func TestTelegramStatusFitsCaption(t *testing.T) {
 
 func TestUptimePercentNeverPromisesTooMuch(t *testing.T) {
 	for want, stats := range map[string]PeriodStats{"100%": newPeriodStats(5, 0, 1), "99.99%": newPeriodStats(1_000_000, 1, 1), "66.66%": newPeriodStats(3, 1, 1)} {
-		if got := uptimePercent(stats); got != want {
+		if got := botLanguages[0].uptime(stats); got != want {
 			t.Errorf("uptime = %s, want %s", got, want)
 		}
 	}

@@ -64,47 +64,49 @@ const (
 )
 
 type Config struct {
-	AppEnv                    string
-	AppRole                   string
-	DataDir                   string
-	Desktop                   bool
-	StorageType               string
-	DatabaseURL               string
-	DatabaseOperationTimeout  time.Duration
-	DatabaseMigrationTimeout  time.Duration
-	RunMigrations             bool
-	APIKey                    string
-	AuthDisabled              bool
-	QueueType                 string
-	RabbitMQURL               string
-	RabbitMQConnectTimeout    time.Duration
-	RabbitMQPublishTimeout    time.Duration
-	RabbitMQReconnectInitial  time.Duration
-	RabbitMQReconnectMax      time.Duration
-	QueueName                 string
-	DeadLetterQueueName       string
-	QueueBufferSize           int
-	QueuePrefetch             int
-	MaxJobAttempts            int
-	WorkerCount               int
-	SchedulerBatchSize        int
-	CheckInterval             time.Duration
-	HTTPTimeout               time.Duration
-	CheckLeaseTimeout         time.Duration
-	HealthAddr                string
-	MaxRedirects              int
-	MaxBodyBytes              int64
-	MaxHeaderBytes            int64
-	AllowPrivateNetworks      bool
-	AllowProxyEnv             bool
-	AllowedPorts              map[int]struct{}
-	URLsFile                  string
-	SeedURLsFile              string
-	SeedDefaultLinks          bool
-	ExpectedStatus            StatusPolicy
-	AlertWebhookURL           string
-	TelegramBotToken          string
-	TelegramChatID            string
+	AppEnv                   string
+	AppRole                  string
+	DataDir                  string
+	Desktop                  bool
+	StorageType              string
+	DatabaseURL              string
+	DatabaseOperationTimeout time.Duration
+	DatabaseMigrationTimeout time.Duration
+	RunMigrations            bool
+	APIKey                   string
+	AuthDisabled             bool
+	QueueType                string
+	RabbitMQURL              string
+	RabbitMQConnectTimeout   time.Duration
+	RabbitMQPublishTimeout   time.Duration
+	RabbitMQReconnectInitial time.Duration
+	RabbitMQReconnectMax     time.Duration
+	QueueName                string
+	DeadLetterQueueName      string
+	QueueBufferSize          int
+	QueuePrefetch            int
+	MaxJobAttempts           int
+	WorkerCount              int
+	SchedulerBatchSize       int
+	CheckInterval            time.Duration
+	HTTPTimeout              time.Duration
+	CheckLeaseTimeout        time.Duration
+	HealthAddr               string
+	MaxRedirects             int
+	MaxBodyBytes             int64
+	MaxHeaderBytes           int64
+	AllowPrivateNetworks     bool
+	AllowProxyEnv            bool
+	AllowedPorts             map[int]struct{}
+	URLsFile                 string
+	SeedURLsFile             string
+	SeedDefaultLinks         bool
+	ExpectedStatus           StatusPolicy
+	AlertWebhookURL          string
+	TelegramBotToken         string
+	TelegramChatID           string
+	// TelegramLanguage is for the bot until somebody chooses another one.
+	TelegramLanguage          string
 	AlertFailureThreshold     int
 	AlertCooldown             time.Duration
 	AlertDispatchInterval     time.Duration
@@ -232,6 +234,7 @@ func LoadConfig() (Config, error) {
 	cfg.AlertWebhookURL = envString("ALERT_WEBHOOK_URL", "")
 	cfg.TelegramBotToken = envString("TELEGRAM_BOT_TOKEN", "")
 	cfg.TelegramChatID = envString("TELEGRAM_CHAT_ID", "")
+	cfg.TelegramLanguage = envString("TELEGRAM_LANGUAGE", "en")
 	cfg.AlertFailureThreshold = envInt("ALERT_FAILURE_THRESHOLD", defaultAlertFailureThreshold, 1, 100, &errs)
 	cfg.AlertCooldown = envDuration("ALERT_COOLDOWN", defaultAlertCooldown, 0, 24*time.Hour, &errs)
 	cfg.AlertDispatchInterval = envDuration("ALERT_DISPATCH_INTERVAL", defaultAlertDispatchInterval, 100*time.Millisecond, time.Minute, &errs)
@@ -309,6 +312,9 @@ func LoadConfig() (Config, error) {
 	}
 	if cfg.TelegramBotToken != "" && !telegramTokenPattern.MatchString(cfg.TelegramBotToken) {
 		errs = append(errs, errors.New("TELEGRAM_BOT_TOKEN must look like 123456789:AAE..., as @BotFather gives it"))
+	}
+	if botLanguageOf(cfg.TelegramLanguage).Code != cfg.TelegramLanguage {
+		errs = append(errs, errors.New("TELEGRAM_LANGUAGE must be en or uk"))
 	}
 	if cfg.TelegramChatID != "" && !telegramChatIDPattern.MatchString(cfg.TelegramChatID) {
 		errs = append(errs, errors.New("TELEGRAM_CHAT_ID must be a number such as 123456789 or -1001234567890, or a public @name"))

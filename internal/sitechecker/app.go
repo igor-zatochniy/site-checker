@@ -104,6 +104,14 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	if otherPlaces != nil {
 		service.AskOtherPlaces(NewSecondOpinion(otherPlaces, logger))
 	}
+	botFile := ""
+	if cfg.StorageType == storageTypeFile {
+		botFile = filepath.Join(cfg.DataDir, settingsFileName)
+	}
+	service.bot, err = NewBotSettings(botFile, cfg.TelegramLanguage)
+	if err != nil {
+		return fmt.Errorf("read the settings of the bot: %w", err)
+	}
 	service.updateTotalLinks(ctx)
 	api := NewAPIHandlerWithTimeout(service, cfg.APIKey, logger, cfg.DatabaseOperationTimeout)
 	alertClient := &http.Client{Transport: NewSecureTransport(cfg, policy), Timeout: cfg.AlertDeliveryTimeout}
@@ -117,12 +125,13 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	}
 	applyAlertSettings(cfg)
 	api.SetOtherPlaces(otherPlaces)
+	api.SetBotSettings(service.bot)
 	api.SetTelegramClient(NewTelegramClient(cfg.UserAgent, alertClient))
 	alertsEditable := cfg.StorageType == storageTypeFile
 	var alertSettings *AlertSettings
 	if alertsEditable {
 		alertSettings = &AlertSettings{
-			path: filepath.Join(cfg.DataDir, settingsFileName), cfg: cfg, client: alertClient, apply: applyAlertSettings,
+			path: filepath.Join(cfg.DataDir, settingsFileName), cfg: cfg, client: alertClient, bot: service.bot, apply: applyAlertSettings,
 		}
 		api.SetAlertSettings(alertSettings)
 	}
@@ -130,6 +139,7 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	var dailyCopies *DailyCopies
 	var absences *AbsenceLog
 	var reports *Reports
+	var morning *MorningMessage
 	var keepAwake *KeepAwake
 	var start autostart
 	if repo, ok := repo.(*FileMonitorRepository); ok {
@@ -152,12 +162,14 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 		api.SetClients(clients)
 		reports = NewReports(cfg.DataDir, repo, clients, func() AlertPolicy { return *service.alertPolicy.Load() }, api.telegramSender, logger)
 		api.SetReports(reports)
+		service.reports = reports
+		morning = &MorningMessage{settings: service.bot, sender: api.telegramSender, logger: logger}
 		keeper := &DataKeeper{
 			repo: repo, service: service, absences: absences, alerts: alertSettings, heartbeat: heartbeat, reports: reports, clients: clients,
 			desktop: cfg.Desktop, version: version, logger: logger,
 		}
 		if cfg.DailyCopies {
-			dailyCopies = NewDailyCopies(cfg.DataDir, cfg.DailyCopiesPassword, serverSettingsInUse(), keeper, api.tellInTelegram, logger)
+			dailyCopies = NewDailyCopies(cfg.DataDir, cfg.DailyCopiesPassword, serverSettingsInUse(), keeper, api.tellAboutCopy, logger)
 		}
 		api.SetDataKeeper(keeper, dailyCopies)
 	}
@@ -291,6 +303,9 @@ func runConfigured(parentCtx context.Context, cfg Config, version, commit, build
 	}
 	if reports != nil {
 		wg.Go(func() { reports.Run(ctx) })
+	}
+	if morning != nil {
+		wg.Go(func() { morning.Run(ctx) })
 	}
 	if dailyCopies != nil {
 		wg.Go(func() { dailyCopies.Run(ctx) })

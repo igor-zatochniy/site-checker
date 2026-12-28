@@ -77,7 +77,7 @@ function cause(row) {
 
 export function answer(row) {
   if (row.busy) return 'Checking';
-  if (row.status === 'paused') return 'Not checked';
+  if (row.status === 'paused') return row.monitor.resume_at ? `Paused until ${format.clock(format.time(row.monitor.resume_at))}` : 'Not checked';
   if (row.status === 'new') return row.recent_checks.length ? 'Waiting' : 'First check';
   if (row.status === 'up') return format.milliseconds(row.monitor.last_latency_ms || 0);
   return cause(row).short;
@@ -239,6 +239,17 @@ export async function setEnabled(targets, enabled, { undo = true } = {}) {
   const missed = targets.length - changedRows.length;
   return say(`${what} ${verb} ${enabled ? 'checked again' : 'paused'}.${missed ? ` ${format.plural(missed, 'site')} could not be changed.` : ''}`,
     undo ? { label: 'Undo', run: () => setEnabled(changedRows, !enabled, { undo: false }) } : undefined);
+}
+
+export async function pauseForAnHour(row) {
+  try {
+    await api.change(row.id, { pause_minutes: 60 });
+  } catch (error) {
+    say(failure(error, 'The site was not changed. Try again.'));
+    return;
+  }
+  await refresh();
+  say(`${row.name} is paused for an hour.`, { label: 'Undo', run: () => setEnabled([row], true, { undo: false }) });
 }
 
 // Adding sites

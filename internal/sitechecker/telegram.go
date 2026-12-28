@@ -137,6 +137,8 @@ type TelegramSender struct {
 	panelURL string
 	// Monitors gives the pictures their checks. Without it they show only words.
 	monitors *MonitorService
+	// Settings say how the bot talks. Without them it talks English.
+	settings *BotSettings
 	// Listens is true while the bot reads what people press. A button that
 	// nobody answers must not appear.
 	listens atomic.Bool
@@ -150,10 +152,14 @@ func NewTelegramSender(token, chatID, panelURL string, client *TelegramClient) *
 // words, and buttons under them.
 type telegramCard struct {
 	banner telegramBanner
+	// Language is for the word on the picture.
+	language string
 	// Count is how many sites the picture names, if there are several.
 	count  int
 	checks []CheckPoint
 	text   string
+	// Rows are the buttons of a menu.
+	rows [][]telegramButton
 	// Each action has a row of its own above the other buttons.
 	actions []telegramButton
 	buttons []telegramButton
@@ -161,7 +167,7 @@ type telegramCard struct {
 }
 
 func (c telegramCard) keyboard() *telegramKeyboard {
-	var rows [][]telegramButton
+	rows := slices.Clone(c.rows)
 	for _, action := range c.actions {
 		rows = append(rows, []telegramButton{action})
 	}
@@ -221,9 +227,10 @@ func (s *TelegramSender) Send(ctx context.Context, events ...AlertOutboxEvent) e
 			monitorIDs = append(monitorIDs, event.MonitorID)
 		}
 	}
-	card := telegramAlertCard(payloads, s.panelURL, s.listens.Load())
+	writer := s.writer()
+	card := writer.alertCard(payloads)
 	if payloads[0].topic() == alertTopicReminder && s.monitors != nil {
-		card.text += nextReminder(payloads, *s.monitors.alertPolicy.Load())
+		card.text += writer.reminder(payloads, *s.monitors.alertPolicy.Load())
 	}
 	if retry {
 		card.banner = ""
@@ -266,7 +273,7 @@ func (s *TelegramSender) show(ctx context.Context, card telegramCard) error {
 }
 
 func (s *TelegramSender) sendPicture(ctx context.Context, card telegramCard) error {
-	picture, err := card.banner.draw(card.count, card.checks)
+	picture, err := card.banner.draw(card.language, card.count, card.checks)
 	if err != nil {
 		return s.sendWords(ctx, card)
 	}
@@ -361,34 +368,68 @@ func telegramErrorReason(answer telegramResponse) string {
 
 const telegramStyleMain = "primary"
 
-// telegramAlertCard writes the message a person reads on a phone, often at
-// night: what happened first, then since when and why. All events are about
-// the same thing. Listens tells that the bot answers its buttons.
-func telegramAlertCard(events []AlertPayload, panelURL string, listens bool) telegramCard {
+// telegramWriter puts what happened into words and buttons.
+type telegramWriter struct {
+	*botLanguage
+	panelURL string
+	// Listens tells that the bot answers its buttons.
+	listens bool
+	// Owner is the name of the client that has the site, if there is one.
+	owner func(siteID string) string
+}
+
+func (s *TelegramSender) writer() telegramWriter {
+	writer := telegramWriter{botLanguage: s.settings.language(), panelURL: s.panelURL, listens: s.listens.Load(), owner: func(string) string { return "" }}
+	if s.monitors != nil && s.monitors.clients != nil {
+		writer.owner = func(siteID string) string {
+			client, _ := s.monitors.clients.Of(siteID)
+			return client.Name
+		}
+	}
+	return writer
+}
+
+// ownerOf leaves out a client who is called like the site.
+func (w telegramWriter) ownerOf(siteID, address string) string {
+	name := w.owner(siteID)
+	if strings.EqualFold(name, strings.TrimPrefix(siteName(address), "www.")) || strings.EqualFold(name, siteName(address)) {
+		return ""
+	}
+	return html.EscapeString(name)
+}
+
+// alertCard writes the message a person reads on a phone, often at night: what
+// happened first, then since when and why. All events are about the same thing.
+func (w telegramWriter) alertCard(events []AlertPayload) telegramCard {
 	if events[0].EventType == alertEventTest {
-		return telegramWelcomeCard()
+		return w.welcomeCard()
 	}
 	if events[0].topic().warning() {
-		return telegramWarningCard(events, panelURL)
+		return w.warningCard(events)
 	}
 	var card telegramCard
-	if len(events) == 1 {
-		card = telegramSiteCard(events[0], panelURL)
+	single := len(events) == 1
+	if single {
+		card = w.siteAlert(events[0])
 	} else {
-		card = telegramGroupCard(events)
-		if listens {
-			card.buttons = append(card.buttons, telegramButton{Text: telegramSitesButton.Text, CallbackData: telegramCommandStatus})
+		card = w.groupAlert(events)
+		if w.listens {
+			card.buttons = append(card.buttons, telegramButton{Text: w.sites, CallbackData: telegramCommandStatus})
 		}
-		if panelURL != "" {
-			card.addLink("Open the panel", panelURL)
+		if w.panelURL != "" {
+			card.addLink(w.panel, w.panelURL)
 		}
 	}
-	if listens {
+	card.language = w.Code
+	if w.listens {
 		if events[0].topic() != alertTopicRecovery {
-			card.actions = append(card.actions, telegramTakeButton)
+			card.actions = append(card.actions, telegramButton{Text: w.take, CallbackData: telegramCommandTake})
+			if single {
+				card.actions = append(card.actions, telegramButton{Text: w.check, CallbackData: strings.Join([]string{telegramCommandCheck, events[0].MonitorID, telegramNewMessage}, ":")})
+			}
 		}
-		note := telegramButton{Text: "Note for the client", CallbackData: telegramCommandNote}
-		if len(events) == 1 {
+		note := telegramButton{Text: w.note, CallbackData: telegramCommandNote}
+		if single {
 			note.CallbackData += ":" + events[0].MonitorID
 		}
 		card.actions = append(card.actions, note)
@@ -399,41 +440,41 @@ func telegramAlertCard(events []AlertPayload, panelURL string, listens bool) tel
 	return card
 }
 
-func telegramSiteCard(payload AlertPayload, panelURL string) telegramCard {
+func (w telegramWriter) siteAlert(payload AlertPayload) telegramCard {
 	name := html.EscapeString(siteName(payload.URL))
 	var card telegramCard
-	link := "See what happened"
+	link := w.what
 	if payload.topic() == alertTopicRecovery {
-		link = "Show the history"
+		link = w.history
 		card.banner = telegramBannerUp
-		card.text = fmt.Sprintf("🟢 <b>%s is back up</b>\nIt was down for %s, since %s.",
-			name, spokenDuration(payload.ResolvedAt.Sub(payload.StartedAt)), telegramTime(payload.StartedAt, payload.ResolvedAt))
+		card.text = fmt.Sprintf(w.back, name) + "\n" + fmt.Sprintf(w.wasDown, w.duration(payload.ResolvedAt.Sub(payload.StartedAt)), w.time(payload.StartedAt, payload.ResolvedAt))
 	} else {
-		card.banner = telegramBannerDown
-		state := "is down"
+		card.banner, card.text = telegramBannerDown, fmt.Sprintf(w.down, name)
 		if payload.topic() == alertTopicReminder {
-			card.banner, state = telegramBannerStillDown, "is still down"
+			card.banner, card.text = telegramBannerStillDown, fmt.Sprintf(w.stillDown, name)
 		}
-		card.text = fmt.Sprintf("🔴 <b>%s %s</b>\n%s since %s, %s.",
-			name, state, failureReason(payload.Error, payload.StatusCode), telegramTime(payload.StartedAt, payload.CheckedAt), checksInARow(payload.ConsecutiveFailures))
+		card.text += "\n" + fmt.Sprintf(w.since, w.reason(payload.Error, payload.StatusCode), w.time(payload.StartedAt, payload.CheckedAt), w.inARow(payload.ConsecutiveFailures))
 		if payload.Error == errRobotCheck {
-			card.text += "\nThe protection of the site lets only people in, so visitors can probably still open it."
+			card.text += "\n" + w.robot
 		}
-		if said := elsewhereWords(payload.Elsewhere); said != "" && payload.topic() == alertTopicOutage {
+		if said := w.elsewhereWords(payload.Elsewhere); said != "" && payload.topic() == alertTopicOutage {
 			card.text += "\n" + html.EscapeString(said)
 		}
 	}
-	if panelURL != "" {
-		card.addLink(link, panelURL+"/sites/"+url.PathEscape(payload.MonitorID))
+	if owner := w.ownerOf(payload.MonitorID, payload.URL); owner != "" {
+		card.text += "\n" + fmt.Sprintf(w.ownedBy, owner)
+	}
+	if w.panelURL != "" {
+		card.addLink(link, w.panelURL+"/sites/"+url.PathEscape(payload.MonitorID))
 	}
 	if isPublicAddress(payload.URL) {
-		card.addLink("Open the site", payload.URL)
+		card.addLink(w.site, payload.URL)
 	}
 	return card
 }
 
-// telegramGroupCard tells about several sites at once.
-func telegramGroupCard(events []AlertPayload) telegramCard {
+// groupAlert tells about several sites at once.
+func (w telegramWriter) groupAlert(events []AlertPayload) telegramCard {
 	events = slices.SortedFunc(slices.Values(events), func(a, b AlertPayload) int {
 		return cmp.Compare(siteName(a.URL), siteName(b.URL))
 	})
@@ -441,6 +482,7 @@ func telegramGroupCard(events []AlertPayload) telegramCard {
 	var now time.Time
 	var longest time.Duration
 	details := make([]string, len(events))
+	owners := make([]string, len(events))
 	for index, event := range events {
 		if event.StartedAt.Before(first) {
 			first = event.StartedAt
@@ -450,54 +492,63 @@ func telegramGroupCard(events []AlertPayload) telegramCard {
 		}
 		if event.topic() == alertTopicRecovery {
 			down := event.ResolvedAt.Sub(event.StartedAt)
-			longest, details[index] = max(longest, down), spokenDuration(down)
+			longest, details[index] = max(longest, down), w.duration(down)
 			now = event.ResolvedAt
 		} else {
-			details[index] = failureReason(event.Error, event.StatusCode)
+			details[index] = w.reason(event.Error, event.StatusCode)
 			now = event.CheckedAt
 		}
+		owners[index] = w.ownerOf(event.MonitorID, event.URL)
 	}
-	same := !slices.ContainsFunc(details, func(detail string) bool { return detail != details[0] })
-	since := telegramTime(first, now)
+	differ := func(list []string) bool {
+		return slices.ContainsFunc(list, func(item string) bool { return item != list[0] })
+	}
+	same := !differ(details)
+	since := w.time(first, now)
 
 	card := telegramCard{count: len(events)}
 	if events[0].topic() == alertTopicRecovery {
 		card.banner = telegramBannerUp
-		card.text = fmt.Sprintf("🟢 <b>%d sites are back up</b>\n", len(events))
+		card.text = w.manyUp(len(events)) + "\n"
 		if same {
-			card.text += fmt.Sprintf("They were down for %s, since %s.", details[0], since)
+			card.text += fmt.Sprintf(w.wereDown, details[0], since)
 		} else {
-			card.text += fmt.Sprintf("The longest outage took %s, since %s.", spokenDuration(longest), since)
+			card.text += fmt.Sprintf(w.longest, w.duration(longest), since)
 		}
 	} else {
-		card.banner = telegramBannerDown
-		state := "are down"
+		card.banner, card.text = telegramBannerDown, w.manyDown(len(events))+"\n"
 		if events[0].topic() == alertTopicReminder {
-			card.banner, state = telegramBannerStillDown, "are still down"
+			card.banner, card.text = telegramBannerStillDown, w.manyStillDown(len(events))+"\n"
 		}
-		card.text = fmt.Sprintf("🔴 <b>%d sites %s</b>\n", len(events), state)
 		if same {
-			card.text += fmt.Sprintf("%s since %s.", details[0], since)
+			card.text += fmt.Sprintf(w.sinceAll, details[0], since)
 		} else {
-			card.text += fmt.Sprintf("The first one since %s.", since)
+			card.text += fmt.Sprintf(w.sinceFirst, since)
 		}
 		if events[0].topic() == alertTopicOutage && last.Sub(first) <= alertGatherTime {
-			card.text += " They stopped within a minute of each other, which usually means one server."
+			card.text += " " + w.oneServer
 		}
+	}
+	oneOwner := owners[0] != "" && !differ(owners)
+	if oneOwner {
+		card.text += "\n" + fmt.Sprintf(w.ownedBy, owners[0])
 	}
 	lines := make([]string, len(events))
 	for index, event := range events {
 		lines[index] = html.EscapeString(shortSiteName(event.URL))
+		if owners[index] != "" && !oneOwner {
+			lines[index] += " (" + owners[index] + ")"
+		}
 		if !same {
 			lines[index] += ": " + lowerFirst(details[index])
 		}
 	}
-	card.text += "\n\n" + telegramList(lines, telegramStatusLength-telegramLength(card.text))
+	card.text += "\n\n" + w.list(lines, telegramStatusLength-telegramLength(card.text))
 	return card
 }
 
-// telegramList fits as many lines as the message has room for.
-func telegramList(lines []string, room int) string {
+// list fits as many lines as the message has room for.
+func (w telegramWriter) list(lines []string, room int) string {
 	shown := 0
 	for ; shown < len(lines); shown++ {
 		if room -= telegramLength(lines[shown]) + 1; room < 0 {
@@ -510,13 +561,13 @@ func telegramList(lines []string, room int) string {
 	}
 	list := tag + strings.Join(lines[:shown], "\n") + "</blockquote>"
 	if more := len(lines) - shown; more > 0 {
-		list += fmt.Sprintf("\nand %d more", more)
+		list += "\n" + fmt.Sprintf(w.more, more)
 	}
 	return list
 }
 
-// nextReminder tells a person at night how long it stays quiet.
-func nextReminder(events []AlertPayload, policy AlertPolicy) string {
+// reminder tells a person at night how long it stays quiet.
+func (w telegramWriter) reminder(events []AlertPayload, policy AlertPolicy) string {
 	if policy.Cooldown == 0 {
 		return ""
 	}
@@ -524,7 +575,7 @@ func nextReminder(events []AlertPayload, policy AlertPolicy) string {
 	for _, event := range events {
 		sent = min(sent, event.AlertNumber)
 	}
-	return fmt.Sprintf("\nThe next reminder comes in %s.", spokenDuration(policy.reminderPause(sent)))
+	return "\n" + fmt.Sprintf(w.nextReminder, w.duration(policy.reminderPause(sent)))
 }
 
 // addLink makes a button. Telegram refuses buttons that lead into a private
@@ -547,23 +598,6 @@ func isPublicAddress(address string) bool {
 		return ip.IsGlobalUnicast() && !ip.IsPrivate()
 	}
 	return strings.Contains(strings.Trim(host, "."), ".")
-}
-
-func checksInARow(count int) string {
-	if count == 1 {
-		return "1 failed check"
-	}
-	return fmt.Sprintf("%d checks in a row", count)
-}
-
-// telegramTime lets Telegram show the time in the reader's own time zone. Old
-// apps show the text inside the tag, which therefore names its zone.
-func telegramTime(moment, reference time.Time) string {
-	format, layout := "t", "15:04 UTC"
-	if reference.Sub(moment) > telegramSameDayTimeDistance {
-		format, layout = "Dt", "2 January, 15:04 UTC"
-	}
-	return fmt.Sprintf(`<tg-time unix="%d" format="%s">%s</tg-time>`, moment.Unix(), format, moment.UTC().Format(layout))
 }
 
 func siteName(rawURL string) string {
@@ -604,22 +638,8 @@ func failureReason(lastError string, statusCode int) string {
 	return reasonUnknown
 }
 
-func spokenDuration(span time.Duration) string {
-	minutes := int(span.Round(time.Minute) / time.Minute)
-	switch {
-	case span < time.Minute:
-		return "less than a minute"
-	case minutes < 60:
-		return countOf(minutes, "minute")
-	case span < 48*time.Hour:
-		if minutes%60 == 0 {
-			return countOf(minutes/60, "hour")
-		}
-		return fmt.Sprintf("%d h %d min", minutes/60, minutes%60)
-	default:
-		return countOf(int(span.Round(24*time.Hour)/(24*time.Hour)), "day")
-	}
-}
+// spokenDuration is for the program on the desktop, which speaks English.
+func spokenDuration(span time.Duration) string { return clientLanguages[0].duration(span) }
 
 func countOf(count int, unit string) string {
 	if count == 1 {

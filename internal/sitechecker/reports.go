@@ -2,12 +2,12 @@ package sitechecker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
-	"html"
 	"image"
 	_ "image/jpeg" // people have their logos in this format too
 	"image/png"
@@ -356,7 +356,7 @@ func (r *Reports) sendMonth(ctx context.Context, month string) error {
 		return errNoTelegram
 	}
 	if !told {
-		if err := sender.sendWords(ctx, r.announcement(month, len(waiting), sender.panelURL)); err != nil {
+		if err := sender.sendWords(ctx, r.announcement(month, len(waiting), sender.writer())); err != nil {
 			return err
 		}
 		r.remember(month, func(month *reportedMonth) { month.ToldAt = time.Now().UTC() })
@@ -389,17 +389,64 @@ func (r *Reports) sendMonth(ctx context.Context, month string) error {
 	return nil
 }
 
-func (r *Reports) announcement(month string, count int, panelURL string) telegramCard {
+func (r *Reports) announcement(month string, count int, w telegramWriter) telegramCard {
 	from, _, _ := monthBounds(month, r.zone)
-	what := "Here is the report. Forward the file to the client."
+	what := w.oneReport
 	if count > 1 {
-		what = fmt.Sprintf("Here are %d reports. Forward each file to its client.", count)
+		what = w.manyReports(count)
 	}
-	card := telegramCard{text: "<b>Client reports for " + html.EscapeString(clientLanguages[0].monthName(from)) + "</b>\n" + what}
-	if panelURL != "" {
-		card.addLink("Open the reports", panelURL+"/reports")
+	card := telegramCard{text: fmt.Sprintf(w.reportsOf, w.monthName(from)) + "\n" + what}
+	if w.panelURL != "" {
+		card.addLink(w.reports, w.panelURL+"/reports")
 	}
 	return card
+}
+
+// reportFile is one file that a person can ask for.
+type reportFile struct {
+	id, name string
+	months   []string // the newest first
+}
+
+// files lists the reports by name: of the clients, and of the sites on their
+// own.
+func (r *Reports) files(now time.Time) ([]reportFile, error) {
+	present := now.In(r.zone).Format(monthLayout)
+	sites, err := r.repo.store.Month(present, r.zone, r.threshold(), now)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var files []reportFile
+	add := func(month string, sites []SiteMonth) {
+		for _, group := range r.groups(sites) {
+			index := slices.IndexFunc(files, func(file reportFile) bool { return file.id == group.id })
+			if index < 0 {
+				index = len(files)
+				files = append(files, reportFile{id: group.id, name: cmp.Or(group.client.Name, shortSiteName(group.sites[0].URL))})
+			}
+			files[index].months = append(files[index].months, month)
+		}
+	}
+	add(present, sites)
+	for _, month := range slices.Backward(slices.Sorted(maps.Keys(r.months))) {
+		if month != present {
+			add(month, r.months[month].Sites)
+		}
+	}
+	slices.SortStableFunc(files, func(a, b reportFile) int {
+		return cmp.Compare(strings.ToLower(a.name), strings.ToLower(b.name))
+	})
+	return files, nil
+}
+
+// idOf names the report that a site is in.
+func (r *Reports) idOf(siteID string) string {
+	if client, found := r.clients.Of(siteID); found {
+		return client.ID
+	}
+	return siteID
 }
 
 // remember changes a month in memory and on the disk. The sending goes on

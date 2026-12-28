@@ -48,6 +48,8 @@ type PanelSettings struct {
 	Heartbeat *HeartbeatStatus `json:"heartbeat,omitempty"`
 	// Reports is set if the program makes monthly reports by itself.
 	Reports *PanelReports `json:"reports,omitempty"`
+	// Bot is set if Telegram is connected.
+	Bot *BotStatus `json:"bot,omitempty"`
 	// OtherPlaces tells that the program can ask other countries about a site.
 	OtherPlaces bool `json:"other_places,omitempty"`
 }
@@ -124,6 +126,10 @@ func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 		settings.Reports = &reports
 	}
 	settings.OtherPlaces = h.otherPlaces != nil
+	if h.telegramSender() != nil {
+		status := h.botSettings.Status()
+		settings.Bot = &status
+	}
 	if h.heartbeat != nil {
 		status := h.heartbeat.Status()
 		settings.Heartbeat = &status

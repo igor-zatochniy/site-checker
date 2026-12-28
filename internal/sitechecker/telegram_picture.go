@@ -54,17 +54,21 @@ var (
 
 // file is the picture with the number of sites, such as "5 down". From ten
 // sites on, the words under the picture have to say it.
-func (b telegramBanner) file(count int) string {
-	if count > 1 && count < 10 {
-		return fmt.Sprintf("telegram/%s-%d.png", b, count)
+func (b telegramBanner) file(language string, count int) string {
+	folder := "telegram/"
+	if language != "" && language != botLanguages[0].Code {
+		folder += language + "/"
 	}
-	return "telegram/" + string(b) + ".png"
+	if count > 1 && count < 10 {
+		return fmt.Sprintf("%s%s-%d.png", folder, b, count)
+	}
+	return folder + string(b) + ".png"
 }
 
 // draw adds one bar for each check, as the panel does: a slow answer is a
 // higher bar, and a failure reaches the top.
-func (b telegramBanner) draw(count int, checks []CheckPoint) ([]byte, error) {
-	content, err := telegramPictures.ReadFile(b.file(count))
+func (b telegramBanner) draw(language string, count int, checks []CheckPoint) ([]byte, error) {
+	content, err := telegramPictures.ReadFile(b.file(language, count))
 	if err != nil {
 		return nil, fmt.Errorf("read banner: %w", err)
 	}

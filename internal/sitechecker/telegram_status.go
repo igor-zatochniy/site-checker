@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 	"html"
-	"math"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -58,25 +58,40 @@ func missedRounds(monitor Monitor, last, now time.Time) bool {
 	return now.Sub(last) > time.Duration(monitor.IntervalSeconds*2+monitor.TimeoutSeconds+90)*time.Second
 }
 
-func (s *TelegramSender) statusCard(ctx context.Context) (telegramCard, error) {
-	repo, err := s.monitors.overviewRepository()
+// overviews reads all sites at once, however many there are.
+func (s *MonitorService) overviews(ctx context.Context, now time.Time) ([]MonitorOverview, error) {
+	repo, err := s.overviewRepository()
 	if err != nil {
-		return telegramCard{}, err
+		return nil, err
 	}
-	now := time.Now().UTC()
 	var items []MonitorOverview
 	for {
 		page, total, err := repo.Overview(ctx, now.Add(-overviewWindow), overviewRecentChecks, len(items), telegramStatusPage)
 		if err != nil {
-			return telegramCard{}, err
+			return nil, err
 		}
 		if items = append(items, page...); len(page) == 0 || len(items) >= total {
-			break
+			return items, nil
 		}
 	}
-	card := telegramStatusCard(items, max(1, s.monitors.alertPolicy.Load().FailureThreshold), now)
+}
+
+// failuresOfOutage is how many failed checks in a row make an outage.
+func (s *MonitorService) failuresOfOutage() int { return max(1, s.alertPolicy.Load().FailureThreshold) }
+
+func (s *TelegramSender) statusCard(ctx context.Context) (telegramCard, error) {
+	now := time.Now().UTC()
+	items, err := s.monitors.overviews(ctx, now)
+	if err != nil {
+		return telegramCard{}, err
+	}
+	writer := s.writer()
+	card := writer.statusCard(items, s.monitors.failuresOfOutage(), now)
+	if len(items) > 0 {
+		card.buttons = append(card.buttons, telegramButton{Text: writer.manage, CallbackData: telegramCommandSites})
+	}
 	if s.panelURL != "" {
-		card.addLink("Open the panel", s.panelURL)
+		card.addLink(writer.panel, s.panelURL)
 	}
 	if len(card.buttons) > 0 {
 		card.buttons[0].Style = telegramStyleMain
@@ -84,8 +99,8 @@ func (s *TelegramSender) statusCard(ctx context.Context) (telegramCard, error) {
 	return card, nil
 }
 
-// telegramStatusCard answers "how are my sites?" with the worst news first.
-func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.Time) telegramCard {
+// statusCard answers "how are my sites?" with the worst news first.
+func (w telegramWriter) statusCard(items []MonitorOverview, failureThreshold int, now time.Time) telegramCard {
 	bySite := make(map[siteStatus][]MonitorOverview)
 	var checks []CheckPoint
 	made, failed, stopped := 0, 0, true
@@ -109,45 +124,48 @@ func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.
 	active := len(items) - len(paused)
 	watched := active - len(bySite[siteChecking])
 	name := func(sites []MonitorOverview) string { return html.EscapeString(shortSiteName(sites[0].Monitor.URL)) }
-	card := telegramCard{checks: checks}
+	card := telegramCard{checks: checks, language: w.Code}
 	switch {
 	case len(items) == 0:
-		return telegramCard{text: "<b>There are no sites yet</b>\nAdd the first one in Site Checker, and it appears here."}
+		return telegramCard{text: w.noSites}
 	case active == 0:
-		return telegramCard{text: "⏸ <b>All checks are paused</b>\nNobody hears about an outage until you resume them."}
+		return telegramCard{text: w.allPaused}
 	case stopped:
-		card = telegramCard{text: "⚠️ <b>The checks have stopped</b>\nNobody knows how the sites are now. Restart Site Checker."}
+		card = telegramCard{text: w.stopped}
 		if !lastCheck.IsZero() {
-			card.text = fmt.Sprintf("⚠️ <b>The checks have stopped</b>\nNo results since %s, so nobody knows how the sites are now. Restart Site Checker.", telegramTime(lastCheck, now))
+			card.text = fmt.Sprintf(w.stoppedSince, w.time(lastCheck, now))
 		}
 		return card
 	case len(down) == 1:
 		incident := down[0].OpenIncident
 		card.banner = telegramBannerDown
-		card.text = fmt.Sprintf("🔴 <b>%s is down</b>\n%s since %s, %s.", name(down), siteFailure(down[0]), telegramTime(incident.FirstFailureAt, now), checksInARow(incident.FailureCount))
+		card.text = fmt.Sprintf(w.down, name(down)) + "\n" + fmt.Sprintf(w.since, w.failureOf(down[0]), w.time(incident.FirstFailureAt, now), w.inARow(incident.FailureCount))
+		if owner := w.ownerOf(down[0].Monitor.ID, down[0].Monitor.URL); owner != "" {
+			card.text += "\n" + fmt.Sprintf(w.ownedBy, owner)
+		}
 	case len(down) > 1:
 		card.banner, card.count = telegramBannerDown, len(down)
-		card.text = fmt.Sprintf("🔴 <b>%d of %d sites are down</b>", len(down), active)
+		card.text = w.someDown(len(down), active)
 	case len(failing) > 0:
 		card.banner = telegramBannerFailing
-		card.text = fmt.Sprintf("🟠 <b>%d sites missed a check</b>", len(failing))
+		card.text = w.missedMany(len(failing))
 		if len(failing) == 1 {
-			card.text = fmt.Sprintf("🟠 <b>%s missed %s</b>", name(failing), missedChecks(failing[0].OpenIncident.FailureCount))
+			card.text = fmt.Sprintf(w.missed, name(failing), w.missedChecks(failing[0].OpenIncident.FailureCount))
 		}
-		card.text += fmt.Sprintf("\nIt may be a short glitch. A site counts as down after %s in a row.", countOf(failureThreshold, "failure"))
+		card.text += "\n" + fmt.Sprintf(w.glitch, w.count(failureThreshold, w.failures))
 	case watched == 0:
 		card.banner = telegramBannerConnected
-		card.text = fmt.Sprintf("🔵 <b>Checking %s</b>\nThe first results arrive in a few seconds.", countOf(active, "site"))
+		card.text = fmt.Sprintf(w.checking, w.count(active, w.siteForms))
 	case active == 1:
 		site := bySite[siteUp][0]
 		card.banner = telegramBannerAllUp
-		card.text = fmt.Sprintf("🟢 <b>%s is up</b>\nIt answered in %s ms. %s", name(bySite[siteUp]), groupDigits(int(site.Monitor.LastLatencyMS)), checksRecap(made, failed))
-		if trouble := siteTrouble(site.Monitor, now); trouble != "" {
-			card.text += "\n🟡 But " + trouble + "."
+		card.text = fmt.Sprintf(w.up, name(bySite[siteUp])) + "\n" + fmt.Sprintf(w.answeredIn, w.thousandths(site.Monitor.LastLatencyMS), w.checksRecap(made, failed))
+		if trouble := w.siteTrouble(site.Monitor, now); trouble != "" {
+			card.text += "\n" + fmt.Sprintf(w.but, trouble)
 		}
 	default:
 		card.banner, card.count = telegramBannerAllUp, watched
-		card.text = fmt.Sprintf("🟢 <b>All %d sites are up</b>\n%s", watched, checksRecap(made, failed))
+		card.text = w.allUp(watched) + "\n" + w.checksRecap(made, failed)
 	}
 	if len(items) == 1 {
 		return card
@@ -161,94 +179,129 @@ func telegramStatusCard(items []MonitorOverview, failureThreshold int, now time.
 		delete(bySite, siteFailing)
 		rest--
 	}
-	bySite[siteTroubled] = slices.DeleteFunc(slices.Clone(bySite[siteUp]), func(site MonitorOverview) bool { return siteTrouble(site.Monitor, now) == "" })
-	bySite[siteUp] = slices.DeleteFunc(bySite[siteUp], func(site MonitorOverview) bool { return siteTrouble(site.Monitor, now) != "" })
-	card.text = appendSiteLines(card.text, bySite, rest, now)
+	bySite[siteTroubled] = slices.DeleteFunc(slices.Clone(bySite[siteUp]), func(site MonitorOverview) bool { return w.siteTrouble(site.Monitor, now) == "" })
+	bySite[siteUp] = slices.DeleteFunc(bySite[siteUp], func(site MonitorOverview) bool { return w.siteTrouble(site.Monitor, now) != "" })
+	card.text = w.appendSiteLines(card.text, bySite, rest, now)
 	return card
 }
 
 // appendSiteLines lists the sites, the broken ones first. Sites with trouble
 // are always open to see, and the healthy ones unfold on a tap.
-func appendSiteLines(text string, bySite map[siteStatus][]MonitorOverview, total int, now time.Time) string {
+func (w telegramWriter) appendSiteLines(text string, bySite map[siteStatus][]MonitorOverview, total int, now time.Time) string {
 	left := telegramStatusLength - telegramLength(text)
 	listed := 0
-	lines := func(statuses ...siteStatus) string {
-		var list []string
+	// add returns the lines that still fit.
+	add := func(sites []MonitorOverview, line func(MonitorOverview) string) []string {
+		var lines []string
+		for _, site := range sites {
+			text := line(site)
+			if left -= telegramLength(text) + 1; left < 0 {
+				break
+			}
+			lines = append(lines, text)
+			listed++
+		}
+		return lines
+	}
+	gather := func(statuses ...siteStatus) (sites []MonitorOverview, line func(MonitorOverview) string) {
+		of := make(map[string]siteStatus)
 		for _, status := range statuses {
-			sites := bySite[status]
-			slices.SortStableFunc(sites, func(a, b MonitorOverview) int {
+			slices.SortStableFunc(bySite[status], func(a, b MonitorOverview) int {
 				return cmp.Compare(siteName(a.Monitor.URL), siteName(b.Monitor.URL))
 			})
-			for _, site := range sites {
-				line := siteLine(site, status, now)
-				if left -= telegramLength(line) + 1; left < 0 {
-					return strings.Join(list, "\n")
-				}
-				list = append(list, line)
-				listed++
+			for _, site := range bySite[status] {
+				of[site.Monitor.ID], sites = status, append(sites, site)
 			}
 		}
-		return strings.Join(list, "\n")
+		return sites, func(site MonitorOverview) string { return w.siteLine(site, of[site.Monitor.ID], now) }
 	}
-	if broken := lines(siteDown, siteFailing, siteTroubled); broken != "" {
-		text += "\n\n" + broken
+	if broken := add(gather(siteDown, siteFailing, siteTroubled)); len(broken) > 0 {
+		text += "\n\n" + strings.Join(broken, "\n")
 	}
-	if others := lines(siteChecking, siteUp, sitePaused); others != "" {
-		text += "\n\n<blockquote expandable>" + others + "</blockquote>"
+	sites, line := gather(siteChecking, siteUp, sitePaused)
+	var others []string
+	// The sites of a client with several of them stand together.
+	for _, group := range w.byClient(sites) {
+		title := ""
+		if group.name != "" {
+			title = "<b>" + group.name + "</b>"
+			left -= telegramLength(title) + 1
+		}
+		if lines := add(group.sites, line); len(lines) > 0 {
+			if title != "" {
+				lines = append([]string{title}, lines...)
+			}
+			others = append(others, lines...)
+		}
+	}
+	if len(others) > 0 {
+		text += "\n\n<blockquote expandable>" + strings.Join(others, "\n") + "</blockquote>"
 	}
 	if more := total - listed; more > 0 {
-		text += fmt.Sprintf("\nand %d more", more)
+		text += "\n" + fmt.Sprintf(w.more, more)
 	}
 	return text
 }
 
-func siteLine(site MonitorOverview, status siteStatus, now time.Time) string {
+type clientSites struct {
+	name  string
+	sites []MonitorOverview
+}
+
+// byClient puts clients with several sites first. The other sites follow in
+// one group without a name, or under "Without a client" after the clients.
+func (w telegramWriter) byClient(sites []MonitorOverview) []clientSites {
+	owned := make(map[string][]MonitorOverview)
+	for _, site := range sites {
+		if owner := html.EscapeString(w.owner(site.Monitor.ID)); owner != "" {
+			owned[owner] = append(owned[owner], site)
+		}
+	}
+	var groups []clientSites
+	for _, name := range slices.Sorted(maps.Keys(owned)) {
+		if len(owned[name]) > 1 {
+			groups = append(groups, clientSites{name: name, sites: owned[name]})
+		}
+	}
+	rest := slices.DeleteFunc(slices.Clone(sites), func(site MonitorOverview) bool {
+		return len(owned[html.EscapeString(w.owner(site.Monitor.ID))]) > 1
+	})
+	if len(rest) > 0 {
+		group := clientSites{sites: rest}
+		if len(groups) > 0 {
+			group.name = w.otherSites
+		}
+		groups = append(groups, group)
+	}
+	return groups
+}
+
+func (w telegramWriter) siteLine(site MonitorOverview, status siteStatus, now time.Time) string {
 	name := html.EscapeString(shortSiteName(site.Monitor.URL))
+	if owner := w.ownerOf(site.Monitor.ID, site.Monitor.URL); owner != "" && status != siteUp && status != siteChecking && status != sitePaused {
+		name += " (" + owner + ")"
+	}
 	switch status {
 	case siteDown:
-		return fmt.Sprintf("🔴 %s: %s since %s", name, lowerFirst(siteFailure(site)), telegramTime(site.OpenIncident.FirstFailureAt, now))
+		return fmt.Sprintf(w.lineDown, name, lowerFirst(w.failureOf(site)), w.time(site.OpenIncident.FirstFailureAt, now))
 	case siteFailing:
-		return fmt.Sprintf("🟠 %s: missed %s, %s", name, missedChecks(site.OpenIncident.FailureCount), lowerFirst(siteFailure(site)))
+		return fmt.Sprintf(w.lineFailing, name, w.missedChecks(site.OpenIncident.FailureCount), lowerFirst(w.failureOf(site)))
 	case siteChecking:
-		return fmt.Sprintf("🔵 %s: checking", name)
+		return fmt.Sprintf(w.lineChecking, name)
 	case sitePaused:
-		return fmt.Sprintf("⏸ %s: paused", name)
+		if !site.Monitor.ResumeAt.IsZero() {
+			return fmt.Sprintf(w.linePausedUntil, name, w.time(site.Monitor.ResumeAt, now))
+		}
+		return fmt.Sprintf(w.linePaused, name)
 	case siteTroubled:
-		return fmt.Sprintf("🟡 %s: %s", name, siteTrouble(site.Monitor, now))
+		return fmt.Sprintf("🟡 %s: %s", name, w.siteTrouble(site.Monitor, now))
 	default:
-		return fmt.Sprintf("🟢 %s: %s up, %s ms", name, uptimePercent(site.Stats), groupDigits(int(site.Monitor.LastLatencyMS)))
+		return fmt.Sprintf(w.lineUp, name, w.uptime(site.Stats), w.thousandths(site.Monitor.LastLatencyMS))
 	}
 }
 
-func siteFailure(site MonitorOverview) string {
-	return failureReason(cmp.Or(site.Monitor.LastError, site.OpenIncident.LastError), site.Monitor.LastStatusCode)
-}
-
-func missedChecks(count int) string {
-	if count == 1 {
-		return "a check"
-	}
-	return fmt.Sprintf("%d checks", count)
-}
-
-func checksRecap(made, failed int) string {
-	result := "none failed"
-	if failed > 0 {
-		result = groupDigits(failed) + " failed"
-	}
-	unit := "checks"
-	if made == 1 {
-		unit = "check"
-	}
-	return fmt.Sprintf("%s %s in the last 7 days, %s.", groupDigits(made), unit, result)
-}
-
-// uptimePercent rounds down, so that 100% always means that not one check failed.
-func uptimePercent(stats PeriodStats) string {
-	if stats.FailedChecks == 0 {
-		return "100%"
-	}
-	return fmt.Sprintf("%.2f%%", math.Floor(min(stats.UptimePercent, 99.99)*100)/100)
+func (l *botLanguage) failureOf(site MonitorOverview) string {
+	return l.reason(cmp.Or(site.Monitor.LastError, site.OpenIncident.LastError), site.Monitor.LastStatusCode)
 }
 
 func shortSiteName(rawURL string) string {
@@ -257,10 +310,6 @@ func shortSiteName(rawURL string) string {
 		return string(name)
 	}
 	return string(name[:telegramNameLength-1]) + "…"
-}
-
-func lowerFirst(text string) string {
-	return strings.ToLower(text[:1]) + text[1:]
 }
 
 func groupDigits(number int) string {

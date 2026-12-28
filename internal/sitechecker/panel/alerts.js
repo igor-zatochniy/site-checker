@@ -85,10 +85,39 @@ function connectedView(controls, form) {
     h('div', { class: 'dialog-actions' },
       h('button', { type: 'button', class: 'button big', onClick: test }, form.testing ? 'Sending' : 'Send a test message'),
       editable() ? h('button', { type: 'button', class: 'button big quiet', onClick: () => disconnect(controls) }, 'Disconnect') : null),
+    state.settings.bot?.editable ? botFields(controls) : null,
     h('div', { role: 'status' }, (form.results || []).map((result) => h('p', { class: result.delivered ? 'result' : 'result result-bad' },
       h('strong', {}, result.delivered ? `Sent to ${NAMES[result.channel]}` : `Not sent${result.channel ? ` to ${NAMES[result.channel]}` : ''}`),
       result.delivered ? (result.channel === 'telegram' ? 'Look at the chat: the message is there.' : 'The address accepted the event.') : remedy(result.error)))),
   ];
+}
+
+const BOT_LANGUAGES = [['en', 'English'], ['uk', 'Українська']];
+const MORNINGS = ['07:00', '08:00', '09:00', '10:00'];
+
+// How the bot talks, and whether it writes every morning.
+function botFields(controls) {
+  const { language, morning } = state.settings.bot;
+  const choose = async (change) => {
+    try {
+      state.settings = await api.changeBot({ language, morning, ...change });
+      say('Saved. The menu of the bot follows within a minute.');
+    } catch (error) {
+      say(error.message || 'This was not saved. Try again.');
+    }
+    changed();
+    controls.update();
+  };
+  const times = [...new Set([...MORNINGS, ...(morning ? [morning] : [])])].sort();
+  return h('div', { class: 'bot-settings' },
+    h('fieldset', { class: 'field' }, h('legend', {}, 'The bot writes in'),
+      h('div', { class: 'choices' }, BOT_LANGUAGES.map(([code, name]) => h('label', { class: 'choice', key: code },
+        h('input', { type: 'radio', name: 'bot-language', checked: language === code, onChange: () => choose({ language: code }) }), h('span', { lang: code }, name))))),
+    h('div', { class: 'field' }, h('label', { for: 'bot-morning' }, 'Every morning, without a sound'),
+      h('select', { id: 'bot-morning', onChange: (event) => choose({ morning: event.target.value }) },
+        h('option', { value: '', selected: !morning }, 'No message'),
+        times.map((time) => h('option', { value: time, selected: morning === time }, `How the last 24 hours went, at ${time}`))),
+      h('span', { class: 'hint' }, 'It also tells about glitches that were too short for a message.')));
 }
 
 async function disconnect(controls) {

@@ -95,6 +95,7 @@ Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel 
 - **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, slow answers, a certificate or a domain that ends soon, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
 - **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
 - **Clients.** The sites of each client with their state, language, and report. See [Clients](#clients).
+- **Pause for an hour.** The checks of a site stop while you work on it and go on by themselves.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
 - **Report.** A client report for a week or a month in the language of the client, with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
 - **Monthly reports.** On the first of each month at 9:00, a PDF for every client comes to Telegram, and you forward it. See [Monthly reports](#monthly-reports).
@@ -162,7 +163,24 @@ You also hear about trouble before it stops a site:
 
 These messages do not count as outages and leave the uptime as it is. Those that can wait come without a sound.
 
-Send `/status` to the bot at any time to see how all your sites are doing. The bot answers only in the connected chat.
+### The bot
+
+The bot writes in English or Ukrainian. It answers only in the connected chat, and these commands are in its menu:
+
+| Command | What it does |
+| --- | --- |
+| `/status` | How all your sites are doing now, those of a client together. |
+| `/sites` | Pick a site and see its state, speed, and last failures. **Check now** repeats the check at once, and **Pause for an hour** stops the checks and the messages while you work on the site. They go on by themselves. |
+| `/report` | Pick a client and a month, and the report arrives as a PDF. |
+| `/settings` | The language, and a message every morning. |
+
+The morning message comes without a sound. It says how the last 24 hours went, and it lists the glitches that were too short for a message of their own. It is off until you choose a time.
+
+If you group the sites by [client](#clients), a message about an outage also says whose site it is.
+
+With PostgreSQL, set the language with `TELEGRAM_LANGUAGE`. There are no reports and no morning message there.
+
+### Connect messages
 
 Open **Incidents → Connect messages** in the panel. It explains how to create a bot, finds the chat ID, and shows the lines for `.env`:
 
@@ -624,6 +642,7 @@ Keep the Scheduler and at least one Worker running. Their topology check detects
 | `ALLOW_PROXY_ENV` | `false` | Uses proxy settings from the environment only in the explicit `ALLOW_PRIVATE_NETWORKS=true` trust mode; proxy-side DNS resolution is outside the local SSRF boundary. |
 | `TELEGRAM_BOT_TOKEN` | empty | Token of the Telegram bot that sends alerts. Requires `TELEGRAM_CHAT_ID` and PostgreSQL or file storage. Set it for the `worker`, `alert-dispatcher`, and `api` roles. |
 | `TELEGRAM_CHAT_ID` | empty | Chat, group, or public channel (`@name`) that receives alerts. |
+| `TELEGRAM_LANGUAGE` | `en` | Language of the bot, `en` or `uk`. With file storage, whatever you choose in the panel or in the bot counts instead. |
 | `ALERT_WEBHOOK_URL` | empty | Webhook URL that receives alerts as JSON. Requires PostgreSQL or file storage. `APP_ROLE=alert-dispatcher` needs this setting, Telegram, or both. The `api` role uses the channels to show whether messages are connected and to send a test. |
 | `PANEL_URL` | empty | Public address of the panel, such as `https://status.example.com`, for links in Telegram messages. |
 | `ALERT_FAILURE_THRESHOLD` | `3` | Consecutive incident failures before creating an outbox event. |

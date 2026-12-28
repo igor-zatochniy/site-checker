@@ -19,8 +19,8 @@ func TestEmbeddedMigrationNamesAreOrdered(t *testing.T) {
 	if !slices.IsSorted(names) {
 		t.Fatalf("embedded migration names are not ordered: %v", names)
 	}
-	if got := names[len(names)-1]; got != "014_other_places.sql" {
-		t.Fatalf("latest embedded migration = %q, want 014_other_places.sql", got)
+	if got := names[len(names)-1]; got != "015_pause.sql" {
+		t.Fatalf("latest embedded migration = %q, want 015_pause.sql", got)
 	}
 }
 

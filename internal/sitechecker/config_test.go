@@ -48,6 +48,7 @@ var configEnvKeys = []string{
 	"DATA_DIR",
 	"TELEGRAM_BOT_TOKEN",
 	"TELEGRAM_CHAT_ID",
+	"TELEGRAM_LANGUAGE",
 	"PANEL_URL",
 	"HTTPS_DOMAIN",
 	"HTTPS_ADDR",

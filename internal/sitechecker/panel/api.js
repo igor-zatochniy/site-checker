@@ -88,6 +88,7 @@ export const api = {
   siteIncidents: (id, limit) => request('GET', `/monitors/${segment(id)}/incidents?limit=${limit}`),
   acknowledge: (id) => request('POST', `/incidents/${segment(id)}/acknowledgement`),
   unacknowledge: (id) => request('DELETE', `/incidents/${segment(id)}/acknowledgement`),
+  changeBot: (input) => request('PUT', '/alerts/telegram/settings', input),
   keepAwake: (enabled) => request('PUT', '/settings/keep-awake', { enabled }),
   startWithComputer: (enabled) => request('PUT', '/settings/start-with-computer', { enabled }),
   connectHeartbeat: (url) => request('PUT', '/settings/heartbeat', { url }),

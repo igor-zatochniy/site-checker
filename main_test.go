@@ -26,6 +26,7 @@ func TestRunReturnsNonZeroWhenHTTPListenerIsUnavailable(t *testing.T) {
 	t.Setenv("ALERT_WEBHOOK_URL", "")
 	t.Setenv("TELEGRAM_BOT_TOKEN", "")
 	t.Setenv("TELEGRAM_CHAT_ID", "")
+	t.Setenv("TELEGRAM_LANGUAGE", "")
 	t.Setenv("RETENTION_ENABLED", "false")
 	t.Setenv("ALLOW_PROXY_ENV", "false")
 	t.Setenv("ALLOW_PRIVATE_NETWORKS", "false")

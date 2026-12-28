@@ -102,6 +102,7 @@ func TestPostgresMonitorRepositoryLifecycle(t *testing.T) {
 	cfg.AllowedPorts = map[int]struct{}{80: {}, 443: {}}
 	policy := NewNetworkPolicy(cfg)
 	repo := NewPostgresMonitorRepository(pool, policy)
+	verifyPostgresPause(t, ctx, pool, repo)
 	oversizedURL := "https://example.com/" + strings.Repeat("a", maxMonitorURLLength)
 	_, err = repo.Create(ctx, MonitorInput{
 		URL:             oversizedURL,
@@ -1575,5 +1576,34 @@ func TestPostgresOperationAndMigrationTimeouts(t *testing.T) {
 	}
 	if err := RunMigrationsWithTimeout(ctx, pool, time.Second); err != nil {
 		t.Fatalf("migration after lock release failed: %v", err)
+	}
+}
+
+func verifyPostgresPause(t *testing.T, ctx context.Context, pool *pgxpool.Pool, repo *PostgresMonitorRepository) {
+	t.Helper()
+	monitor, err := repo.Create(ctx, MonitorInput{URL: "https://example.com/pause", IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hour := 60
+	paused, err := repo.Update(ctx, monitor.ID, MonitorPatch{PauseMinutes: &hour})
+	if left := time.Until(paused.ResumeAt); err != nil || paused.Enabled || left < 55*time.Minute || left > time.Hour {
+		t.Fatalf("monitor = %+v, error = %v", paused, err)
+	}
+	if jobs, err := repo.ClaimDueJobs(ctx, 10, time.Minute, 3); err != nil || len(jobs) != 0 {
+		t.Fatalf("jobs = %+v, error = %v", jobs, err)
+	}
+	if _, err := pool.Exec(ctx, "UPDATE monitors SET resume_at = now() - interval '1 second' WHERE id = $1", monitor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if jobs, err := repo.ClaimDueJobs(ctx, 10, time.Minute, 3); err != nil || len(jobs) != 1 {
+		t.Fatalf("jobs = %+v, error = %v", jobs, err)
+	}
+	resumed, err := repo.Get(ctx, monitor.ID)
+	if err != nil || !resumed.Enabled || resumed.Status != monitorStatusActive || !resumed.ResumeAt.IsZero() {
+		t.Fatalf("monitor = %+v, error = %v", resumed, err)
+	}
+	if err := repo.Delete(ctx, monitor.ID); err != nil {
+		t.Fatal(err)
 	}
 }

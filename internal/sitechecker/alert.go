@@ -133,6 +133,9 @@ func NewAlertChannels(cfg Config, client *http.Client, monitors *MonitorService)
 	if cfg.TelegramBotToken != "" {
 		sender := NewTelegramSender(cfg.TelegramBotToken, cfg.TelegramChatID, cfg.PanelURL, NewTelegramClient(cfg.UserAgent, client))
 		sender.monitors = monitors
+		if monitors != nil {
+			sender.settings = monitors.bot
+		}
 		channels[alertChannelTelegram] = sender
 	}
 	return channels

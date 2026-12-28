@@ -351,7 +351,7 @@ func TestCheckerMeetsARobotCheck(t *testing.T) {
 	if result.Healthy || result.StatusCode != http.StatusForbidden || failureReason(result.Error, result.StatusCode) != "Robot check" {
 		t.Fatalf("result = %+v", result)
 	}
-	card := telegramAlertCard([]AlertPayload{{EventType: alertEventIncidentFailure, URL: "https://example.com/", Error: result.Error, StatusCode: 403, ConsecutiveFailures: 3, AlertNumber: 1}}, "", false)
+	card := writerIn("en", "", false).alertCard([]AlertPayload{{EventType: alertEventIncidentFailure, URL: "https://example.com/", Error: result.Error, StatusCode: 403, ConsecutiveFailures: 3, AlertNumber: 1}})
 	if !strings.Contains(card.text, "Robot check since") || !strings.HasSuffix(card.text, "so visitors can probably still open it.") {
 		t.Fatalf("text = %s", card.text)
 	}
@@ -454,7 +454,7 @@ func TestTelegramWarningCards(t *testing.T) {
 		"two sites are slow": {[]AlertPayload{event(alertEventResponseSlow, "b.example", pace(4000)), event(alertEventResponseSlow, "a.example", pace(5500))}, false,
 			"🟡 <b>2 sites are slow</b>\nIf they share a server, start there.\n\n<blockquote>a.example: 5.5 s\nb.example: 4 s</blockquote>"},
 	} {
-		card := telegramAlertCard(test.events, "https://panel.example", true)
+		card := writerIn("en", "https://panel.example", true).alertCard(test.events)
 		if card.text != test.want || card.silent != test.silent || card.banner != "" || len(card.actions) != 0 {
 			t.Errorf("%s: silent = %t, banner = %q\n got %s\nwant %s", name, card.silent, card.banner, card.text, test.want)
 		}
@@ -463,7 +463,7 @@ func TestTelegramWarningCards(t *testing.T) {
 		}
 	}
 	sameDomain := []AlertPayload{event(alertEventDomainExpiring, "a.example", ends(daysOf(7))), event(alertEventDomainExpiring, "a.example", ends(daysOf(7)))}
-	if card := telegramAlertCard(sameDomain, "", false); !strings.Contains(card.text, "The registration of a.example ends in 7 days") {
+	if card := writerIn("en", "", false).alertCard(sameDomain); !strings.Contains(card.text, "The registration of a.example ends in 7 days") {
 		t.Errorf("two pages of one domain: %s", card.text)
 	}
 }

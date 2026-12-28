@@ -987,3 +987,42 @@ func TestMonitorStoreStats(t *testing.T) {
 		t.Fatalf("AverageLatencyMS = %f, want 150", stats.AverageLatencyMS)
 	}
 }
+
+func TestMonitorPauseEndsByItself(t *testing.T) {
+	store := NewMonitorStore(NewNetworkPolicy(testCheckerConfig(t)))
+	monitor, err := store.Create(MonitorInput{URL: "http://1.1.1.1/", IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hour, on, off := 60, true, false
+	paused, err := store.Update(monitor.ID, MonitorPatch{PauseMinutes: &hour})
+	if left := time.Until(paused.ResumeAt); err != nil || paused.Enabled || paused.Status != monitorStatusDisabled || left < 59*time.Minute || left > time.Hour {
+		t.Fatalf("monitor = %+v, error = %v", paused, err)
+	}
+	store.ClaimDueJobs(10, paused.ResumeAt.Add(-time.Second), time.Minute)
+	if monitor, _ := store.Get(monitor.ID); monitor.Enabled {
+		t.Fatal("the pause ended too early")
+	}
+	store.ClaimDueJobs(10, paused.ResumeAt, time.Minute)
+	if monitor, _ := store.Get(monitor.ID); !monitor.Enabled || monitor.Status != monitorStatusActive || !monitor.ResumeAt.IsZero() || !monitor.NextCheckAt.Equal(paused.ResumeAt) {
+		t.Fatalf("monitor = %+v", monitor)
+	}
+
+	// Whoever turns the checks off or on by hand decides, and the clock stops.
+	for _, enabled := range []*bool{&off, &on} {
+		if _, err := store.Update(monitor.ID, MonitorPatch{PauseMinutes: &hour}); err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := store.Update(monitor.ID, MonitorPatch{Enabled: enabled}); err != nil || changed.Enabled != *enabled || !changed.ResumeAt.IsZero() {
+			t.Fatalf("monitor = %+v, error = %v", changed, err)
+		}
+	}
+	for _, minutes := range []int{0, -1, longestPause + 1} {
+		if _, err := store.Update(monitor.ID, MonitorPatch{PauseMinutes: &minutes}); !errors.Is(err, ErrInvalidMonitor) {
+			t.Errorf("a pause of %d minutes: error = %v", minutes, err)
+		}
+	}
+	if _, err := store.Update(monitor.ID, MonitorPatch{PauseMinutes: &hour, Enabled: &on}); !errors.Is(err, ErrInvalidMonitor) {
+		t.Errorf("error = %v", err)
+	}
+}
