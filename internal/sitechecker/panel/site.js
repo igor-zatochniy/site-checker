@@ -12,6 +12,7 @@ import { absencesSince, coverage, share } from './day.js';
 import { loadSpeed, speedView } from './speed.js';
 import { troubles } from './trouble.js';
 import { fromElsewhere, openPlaces } from './places.js';
+import { howToCall, lastSignal, openSignal, silence, waitOf } from './signal.js';
 
 const CHART = 60;
 const PAGE = 100;
@@ -54,9 +55,11 @@ const reasonOf = (check, monitor) => format.reason(check.error, check.status_cod
 function headline(status, monitor, incident) {
   if (status === 'paused') return 'Paused';
   if (isLate(monitor)) return 'Checks have stopped';
+  if (status === 'new' && monitor.signal) return lastSignal(monitor) ? 'Waiting for a signal' : 'Waiting for the first signal';
   if (status === 'new') return page.total ? 'Checking now' : 'First check is running';
-  if (status === 'up') return 'Up and answering';
+  if (status === 'up') return monitor.signal ? 'Up and sending signals' : 'Up and answering';
   const start = format.time(incident.first_failure_at);
+  if (monitor.signal) return format.reason(monitor.last_error || incident.last_error).kind === 'signal' ? `Silent for ${format.duration(Date.now() - start)}` : `In trouble for ${format.duration(Date.now() - start)}`;
   return status === 'down' ? `Down for ${format.duration(Date.now() - start)}` : `Missed ${format.plural(incident.failure_count, 'check')}`;
 }
 
@@ -64,14 +67,15 @@ function summary(status, monitor, incident) {
   const last = format.time(monitor.last_checked_at);
   if (status === 'paused') return monitor.resume_at ? `The checks go on by themselves ${format.when(format.time(monitor.resume_at))}` : 'No checks and no messages until you resume them';
   if (isLate(monitor)) return `${last ? `The last result came ${format.when(last)}` : 'No results so far'}. Restart Site Checker${onDesktop() ? '' : ' on the server'}`;
+  if (monitor.signal && (status === 'new' || status === 'up')) return lastSignal(monitor) ? `The last signal came at ${format.since(lastSignal(monitor))}` : 'Give the program the address below';
   if (status === 'new' || !last) return 'The result arrives in a few seconds';
   if (status === 'up' && format.time(monitor.only_here_since)) return `Answered other countries in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   if (status === 'up') return `Answered in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
-  const { short } = format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds);
+  const short = monitor.signal ? '' : format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds).short;
   const alerted = format.time(incident.last_alerted_at);
   const taken = takenBy(incident);
   const message = taken ? `, ${taken}` : alerted && !trouble() ? `, alert at ${format.since(alerted)}` : status === 'down' && !connected() ? ', nobody got a message' : '';
-  return `${short} since ${format.since(format.time(incident.first_failure_at))}${message}`;
+  return `${monitor.signal ? silence(monitor, incident) : `${short} since ${format.since(format.time(incident.first_failure_at))}`}${message}`;
 }
 
 // Actions
@@ -108,9 +112,9 @@ function askDelete(monitor, navigate) {
   const lost = [format.plural(page.total, 'check'), page.incidentTotal ? format.plural(page.incidentTotal, 'incident') : ''].filter(Boolean).join(' and ');
   openDialog((controls) => [
     h('h2', { id: 'delete-title' }, `Delete ${name}?`),
-    h('p', {}, `Its history goes too: ${lost}. This cannot be undone.${monitor.enabled ? ' To stop the checks and keep the history, pause the site.' : ''}`),
+    h('p', {}, `Its history goes too: ${lost}. This cannot be undone.${monitor.signal ? ' Its address stops working.' : ''}${monitor.enabled ? ` To stop the ${monitor.signal ? 'messages' : 'checks'} and keep the history, pause ${monitor.signal ? 'it' : 'the site'}.` : ''}`),
     h('div', { class: 'dialog-actions' },
-      h('button', { type: 'button', class: 'button dark', autofocus: true, onClick: controls.close }, 'Keep the site'),
+      h('button', { type: 'button', class: 'button dark', autofocus: true, onClick: controls.close }, monitor.signal ? 'Keep it' : 'Keep the site'),
       monitor.enabled ? h('button', { type: 'button', class: 'button quiet', onClick: () => { controls.close(); setEnabled(false); } }, 'Pause it') : null,
       h('button', {
         type: 'button', class: 'button ghost danger', onClick: async () => {
@@ -126,7 +130,7 @@ function askDelete(monitor, navigate) {
           navigate('/');
           say(`${name} is deleted.`);
         },
-      }, 'Delete the site')),
+      }, monitor.signal ? 'Delete it' : 'Delete the site')),
   ], { label: 'delete-title' });
 }
 
@@ -201,7 +205,11 @@ function settings(monitor, navigate) {
   const owner = ownerOf(monitor.id);
   const line = (term, value) => h('div', {}, h('dt', {}, term), h('dd', {}, value));
   return h('div', { key: 'facts' },
-    h('dl', { class: 'facts' },
+    h('dl', { class: 'facts' }, monitor.signal ? [
+      line('Message after', `${waitOf(monitor)} of silence`),
+      line('Last signal', lastSignal(monitor) ? format.moment(lastSignal(monitor)) : 'None yet'),
+      line('Added', format.fullDay(format.time(monitor.created_at))),
+    ] : [
       line('Check every', format.every(monitor.interval_seconds)),
       line('Healthy', `Status ${monitor.expected_status} within ${monitor.timeout_seconds} s`),
       monitor.expected_text ? line('Text on the page', `“${monitor.expected_text}”`) : null,
@@ -212,8 +220,9 @@ function settings(monitor, navigate) {
       hasClients() ? line('Client', owner ? h('button', { type: 'button', class: 'link', onClick: () => openClient(owner) }, owner.name)
         : h('button', { type: 'button', class: 'link', onClick: () => openClient(null, { name: format.siteName(monitor.url).replace(/^www\./, ''), site_ids: [monitor.id] }) }, 'Make a client')) : null,
       monitor.client_language ? line('Client reads', languageOf(monitor.client_language).name) : null,
-      line('Added', format.fullDay(format.time(monitor.created_at)))),
-    h('button', { type: 'button', class: 'text-button danger', onClick: () => askDelete(monitor, navigate) }, 'Delete this site'));
+      line('Added', format.fullDay(format.time(monitor.created_at))),
+    ]),
+    h('button', { type: 'button', class: 'text-button danger', onClick: () => askDelete(monitor, navigate) }, monitor.signal ? 'Delete this program' : 'Delete this site'));
 }
 
 // Sections
@@ -222,10 +231,10 @@ function chart(status, monitor, text) {
   const points = page.checks.slice(0, CHART).reverse();
   if (!points.length) return h('div', { class: 'chart' });
   const pointed = page.pointed === null ? null : points[Math.min(page.pointed, points.length - 1)];
-  const said = (check) => `${format.since(format.time(check.checked_at))}, ${check.success ? `answered ${check.elsewhere ? 'elsewhere ' : ''}in ${format.milliseconds(check.latency_ms)}` : reasonOf(check, monitor).short.toLowerCase()}`;
+  const said = (check) => monitor.signal ? `${format.since(format.time(check.checked_at))}, ${check.success ? 'all is well' : reasonOf(check, monitor).short.toLowerCase()}` : `${format.since(format.time(check.checked_at))}, ${check.success ? `answered ${check.elsewhere ? 'elsewhere ' : ''}in ${format.milliseconds(check.latency_ms)}` : reasonOf(check, monitor).short.toLowerCase()}`;
   const point = (index) => { if (page.pointed !== index) { page.pointed = index; changed(); } };
   return [
-    h('div', { class: 'chart-head' }, h('strong', {}, pointed ? said(pointed) : text), h('span', {}, `Last ${format.plural(points.length, 'check')}`)),
+    h('div', { class: 'chart-head' }, h('strong', {}, pointed ? said(pointed) : text), h('span', {}, monitor.signal ? `Last ${format.plural(points.length, 'minute')}` : `Last ${format.plural(points.length, 'check')}`)),
     h('div', { class: 'chart' },
       h('div', { class: 'bars', 'aria-hidden': 'true' }, bars(points, { paused: status === 'paused' }).map((bar, index) => {
         if (page.pointed !== null && points[index] === pointed) bar.classList.add('is-pointed');
@@ -333,34 +342,37 @@ export function siteView(id, navigate) {
       h('a', { class: 'back', href: '/' }, icons.back(), 'All sites'),
       h('div', { class: 'hero-row' },
         h('div', { class: 'hero-text' },
-          h('a', { class: 'address', href: monitor.url, target: '_blank', rel: 'noopener noreferrer' }, format.siteName(monitor.url), icons.out(), hidden(' opens in a new tab')),
+          monitor.signal ? h('span', { class: 'address' }, format.siteName(monitor.url))
+            : h('a', { class: 'address', href: monitor.url, target: '_blank', rel: 'noopener noreferrer' }, format.siteName(monitor.url), icons.out(), hidden(' opens in a new tab')),
           h('h1', { tabindex: '-1', 'aria-live': 'polite' }, headline(status, monitor, incident))),
         h('div', { class: 'hero-actions' },
           free ? h('button', { type: 'button', class: 'button dark', onClick: () => take([page.item], () => Promise.all([load(), refresh()])) }, 'I am on it') : null,
-          status === 'paused' ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
-          state.settings?.other_places && status !== 'paused' ? h('button', { type: 'button', class: 'button line', title: 'Open the site from other countries', onClick: () => openPlaces(monitor) }, 'Other countries') : null,
-          h('button', { type: 'button', class: 'button line', onClick: () => openNote(monitor) }, 'Note for the client'),
+          status === 'paused' || monitor.signal ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
+          state.settings?.other_places && status !== 'paused' && !monitor.signal ? h('button', { type: 'button', class: 'button line', title: 'Open the site from other countries', onClick: () => openPlaces(monitor) }, 'Other countries') : null,
+          monitor.signal ? null : h('button', { type: 'button', class: 'button line', onClick: () => openNote(monitor) }, 'Note for the client'),
           status === 'paused' ? null : h('button', { type: 'button', class: 'button line', title: 'The checks go on by themselves afterwards', onClick: pauseForAnHour }, 'Pause for an hour'),
           h('button', { type: 'button', class: status === 'paused' ? 'button dark' : 'button line', onClick: () => setEnabled(status === 'paused') }, status === 'paused' ? 'Resume' : 'Pause'))),
       chart(status, monitor, text))),
     stats ? h('section', { class: 'numbers' }, h('dl', { class: 'wrap' },
       stat(format.percent(stats), 'Uptime in 30 days'),
-      stat(stats.checks_total > stats.failed_checks ? format.milliseconds(stats.average_latency_ms) : 'No data', 'Average answer'),
-      stat(format.number(stats.checks_total), 'Checks'),
-      stat(format.number(stats.failed_checks), 'Failed'))) : null);
+      monitor.signal ? stat(waitOf(monitor), 'Silence before a message') : stat(stats.checks_total > stats.failed_checks ? format.milliseconds(stats.average_latency_ms) : 'No data', 'Average answer'),
+      stat(format.number(stats.checks_total), monitor.signal ? 'Minutes watched' : 'Checks'),
+      stat(format.number(stats.failed_checks), monitor.signal ? 'Minutes in trouble' : 'Failed'))) : null);
 
   return shell('Sites', [
     problem ? h('section', { class: 'help', 'aria-labelledby': 'help-title', key: 'help' },
-      h('h2', { id: 'help-title' }, `What “${problem.short}” usually means`),
+      h('h2', { id: 'help-title' }, problem.kind === 'reported' ? 'The program reported this problem itself' : `What “${problem.short}” usually means`),
       h('p', {}, [format.meaning(problem.kind), fromElsewhere(incident?.elsewhere)].filter(Boolean).join(' ')),
-      monitor.last_error ? h('details', {}, h('summary', {}, 'Technical text for the host'), h('code', {}, monitor.last_error)) : null) : null,
+      monitor.last_error && !monitor.signal ? h('details', {}, h('summary', {}, 'Technical text for the host'), h('code', {}, monitor.last_error)) : null) : null,
     troubles(monitor).map(({ kind, title, text }) => h('section', { class: 'help', 'aria-label': title, key: `trouble-${kind}` }, h('h2', {}, title), h('p', {}, text))),
     h('div', { class: 'columns' },
-      h('div', { class: 'column-main' }, stats?.checks_total ? speedView(monitor.slow_after_ms) : null, month(), latest(monitor)),
+      h('div', { class: 'column-main' }, monitor.signal ? [
+        h('section', { class: 'connect', 'aria-labelledby': 'connect-title', key: 'connect' }, h('h2', { id: 'connect-title' }, 'How the program reports'), howToCall(monitor)), month(),
+      ] : [stats?.checks_total ? speedView(monitor.slow_after_ms) : null, month(), latest(monitor)]),
       h('aside', { class: 'panel column-side' },
         h('h2', {}, 'Incidents'), incidentList(),
         h('div', { class: 'section-head' }, h('h2', {}, 'Settings'),
-          page.draft ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => { page.draft = Object.fromEntries(FIELDS.map(({ name, show }) => [name, show(valueOf(monitor, name))])); page.errors = {}; changed(); } }, 'Edit')),
+          page.draft ? null : h('button', { type: 'button', class: 'button small quiet', onClick: () => { if (monitor.signal) { openSignal(monitor); return; } page.draft = Object.fromEntries(FIELDS.map(({ name, show }) => [name, show(valueOf(monitor, name))])); page.errors = {}; changed(); } }, 'Edit')),
         settings(monitor, navigate))),
   ], { banner });
 }

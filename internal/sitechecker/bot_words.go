@@ -68,6 +68,12 @@ type botLanguage struct {
 	lineUp                              string                 // site, uptime, milliseconds
 	otherSites                          string
 
+	// A program that reports by itself
+	lastSignal, silence string // moment; duration
+	lineWaiting         string // name
+	lineSignal          string // name, uptime, moment
+	noSignalYet         string
+
 	// Warnings
 	certificate, domainOver, domain, slow, onlyHere, opensAgain, fast           string
 	certificates, domains, slowSites, onlyHereSites, opensAgainSites, fastSites func(count int) string
@@ -140,7 +146,7 @@ var botLanguages = []*botLanguage{{
 	otherCountries: "other countries", otherCountry: "another country", and: "and",
 
 	notSaved: "This was not saved. Try again in a minute.", taken: "%s is on it already.", somebody: "Somebody", over: "Nothing to do: this is over already.",
-	youTook: "You are on it", personTook: "%s is on it", untilOne: "No more messages until the site is back.", untilAll: "No more messages until the sites are back.",
+	youTook: "You are on it", personTook: "%s is on it", untilOne: "No more messages until it is back.", untilAll: "No more messages until the sites are back.",
 	noNews: "No site was down in the last 24 hours.", gone: "This site is no longer on your list.",
 	noteFailed: "The note was not written. Try again in a minute.", whichNote: "<b>Which site is the note about?</b>",
 
@@ -167,6 +173,10 @@ var botLanguages = []*botLanguage{{
 	noneFailed: "none failed", someFailed: "%s failed",
 	lineDown: "🔴 %s: %s since %s", lineFailing: "🟠 %s: missed %s, %s", lineChecking: "🔵 %s: checking", linePaused: "⏸ %s: paused",
 	linePausedUntil: "⏸ %s: paused until %s", lineUp: "🟢 %s: %s up, %s", otherSites: "Other sites",
+
+	lastSignal: "The last signal came at %s.", silence: "You get a message if no signal comes for %s.",
+	lineWaiting: "🔵 %s: waiting for the first signal", lineSignal: "🟢 %s: %s up, signal at %s",
+	noSignalYet: "The program has not called its address yet.",
 
 	certificate: "🟡 <b>The certificate of %s ends %s</b>\n" +
 		"It is valid until %s and should have renewed itself by now, so ask the host why it did not. After that browsers warn visitors away.",
@@ -277,7 +287,7 @@ var botLanguages = []*botLanguage{{
 	otherCountries: "інші країни", otherCountry: "інша країна", and: "і",
 
 	notSaved: "Не збереглося. Спробуйте за хвилину.", taken: "%s уже працює над цим.", somebody: "Хтось", over: "Робити нічого не треба: збій уже закінчився.",
-	youTook: "Ви взяли це в роботу", personTook: "%s працює над цим", untilOne: "Нагадувань не буде, доки сайт не запрацює.", untilAll: "Нагадувань не буде, доки сайти не запрацюють.",
+	youTook: "Ви взяли це в роботу", personTook: "%s працює над цим", untilOne: "Нагадувань не буде, доки все не запрацює.", untilAll: "Нагадувань не буде, доки сайти не запрацюють.",
 	noNews: "За останню добу збоїв не було.", gone: "Цього сайту вже немає у списку.",
 	noteFailed: "Текст не вдалося скласти. Спробуйте за хвилину.", whichNote: "<b>Про який сайт написати клієнту?</b>",
 
@@ -312,6 +322,10 @@ var botLanguages = []*botLanguage{{
 	noneFailed: "жодної невдалої", someFailed: "невдалих: %s",
 	lineDown: "🔴 %s: %s з %s", lineFailing: "🟠 %s: %s, %s", lineChecking: "🔵 %s: перевіряється", linePaused: "⏸ %s: на паузі",
 	linePausedUntil: "⏸ %s: на паузі до %s", lineUp: "🟢 %s: %s, %s", otherSites: "Інші сайти",
+
+	lastSignal: "Останній сигнал був о %s.", silence: "Напишу, якщо сигналу не буде %s.",
+	lineWaiting: "🔵 %s: чекаю на перший сигнал", lineSignal: "🟢 %s: %s, сигнал о %s",
+	noSignalYet: "Програма ще не зверталася за своєю адресою.",
 
 	certificate: "🟡 <b>Сертифікат %s закінчується %s</b>\n" +
 		"Він дійсний до %s і вже мав оновитися сам, тож запитайте в хостера, чому цього не сталося. Потім браузери відлякуватимуть відвідувачів.",
@@ -396,6 +410,9 @@ func botLanguageOf(code string) *botLanguage {
 // reason turns a technical error into the words that the panel uses.
 func (l *botLanguage) reason(lastError string, statusCode int) string {
 	text := failureReason(lastError, statusCode)
+	if strings.HasPrefix(lastError, errSignalProblem) {
+		return text
+	}
 	var code int
 	if _, err := fmt.Sscanf(text, reasonStatus+" %d", &code); err == nil {
 		return fmt.Sprintf(l.report().status, code)

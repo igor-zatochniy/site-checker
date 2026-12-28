@@ -102,6 +102,8 @@ export const api = {
   },
   incidents: (status, limit, offset = 0) =>
     request('GET', `/incidents?limit=${limit}&offset=${offset}${status ? `&status=${status}` : ''}`),
+  createSignal: (input) => request('POST', '/signals', input),
+  changeSignal: (id, input) => request('PUT', `/signals/${segment(id)}`, input),
   clients: () => request('GET', '/clients'),
   createClient: (input) => request('POST', '/clients', input),
   changeClient: (id, input) => request('PUT', `/clients/${segment(id)}`, input),

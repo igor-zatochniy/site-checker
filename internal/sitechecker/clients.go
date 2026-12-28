@@ -258,7 +258,7 @@ func (c *Clients) apply(ctx context.Context, client Client, interval int) error 
 		if monitor.ClientLanguage != client.Language {
 			patch.ClientLanguage = &client.Language
 		}
-		if interval != 0 && monitor.IntervalSeconds != interval {
+		if interval != 0 && monitor.IntervalSeconds != interval && monitor.Signal == nil {
 			patch.IntervalSeconds = &interval
 		}
 		if patch == (MonitorPatch{}) {

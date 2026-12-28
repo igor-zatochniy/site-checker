@@ -121,6 +121,7 @@ func (h *APIHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/data/import", h.requireAPIKey(h.importData))
 	h.registerReports(mux)
 	h.registerClients(mux)
+	h.registerSignals(mux)
 	mux.HandleFunc("POST /api/v1/alerts/test", h.requireAPIKey(h.sendTestAlert))
 	mux.HandleFunc("PUT /api/v1/alerts/telegram", h.requireAPIKey(h.connectTelegram))
 	mux.HandleFunc("DELETE /api/v1/alerts/telegram", h.requireAPIKey(h.disconnectTelegram))

@@ -126,7 +126,9 @@ func (s *MonitorService) sitesWithNews(ctx context.Context, now time.Time) ([]Mo
 		if err != nil {
 			return nil, err
 		}
-		sites = append(sites, site)
+		if site.Signal == nil {
+			sites = append(sites, site)
+		}
 	}
 	slices.SortFunc(sites, func(a, b Monitor) int { return cmp.Compare(siteName(a.URL), siteName(b.URL)) })
 	return sites, nil

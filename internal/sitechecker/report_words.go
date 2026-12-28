@@ -89,7 +89,7 @@ var wordsOfReports = map[string]*reportWords{
 		outageList: "Outages", moreOutages: "Shorter outages that are not on this list: %s.", notOver: "not over yet",
 		zone: "Time zone: %s.",
 		reasons: map[string]string{
-			"Text not found": "Text not found", "Robot check": "Robot check", reasonNoAnswer: "No answer", "Domain not found": "Domain not found", "Certificate problem": "Certificate problem",
+			"Text not found": "Text not found", "Robot check": "Robot check", reasonNoAnswer: "No answer", reasonNoSignal: "No signal", "Domain not found": "Domain not found", "Certificate problem": "Certificate problem",
 			"Connection refused": "Connection refused", "Connection dropped": "Connection dropped", "Too many redirects": "Too many redirects", reasonUnknown: "Request failed",
 		},
 		noAnswerIn: "No answer in %d s", status: "Status %d",
@@ -125,7 +125,7 @@ var wordsOfReports = map[string]*reportWords{
 		outageList: "Збої", moreOutages: "Коротші збої, яких немає в списку: %s.", notOver: "ще триває",
 		zone: "Часовий пояс: %s.",
 		reasons: map[string]string{
-			"Text not found": "Немає потрібного тексту", "Robot check": "Перевірка на робота", reasonNoAnswer: "Немає відповіді", "Domain not found": "Домен не знайдено", "Certificate problem": "Проблема із сертифікатом",
+			"Text not found": "Немає потрібного тексту", "Robot check": "Перевірка на робота", reasonNoAnswer: "Немає відповіді", reasonNoSignal: "Немає сигналу", "Domain not found": "Домен не знайдено", "Certificate problem": "Проблема із сертифікатом",
 			"Connection refused": "З’єднання відхилено", "Connection dropped": "З’єднання обірвалося", "Too many redirects": "Забагато перенаправлень", reasonUnknown: "Запит не вдався",
 		},
 		noAnswerIn: "Немає відповіді %d с", status: "Статус %d",
@@ -161,7 +161,7 @@ var wordsOfReports = map[string]*reportWords{
 		outageList: "Сбои", moreOutages: "Более короткие сбои, которых нет в списке: %s.", notOver: "ещё не закончился",
 		zone: "Часовой пояс: %s.",
 		reasons: map[string]string{
-			"Text not found": "Нет нужного текста", "Robot check": "Проверка на робота", reasonNoAnswer: "Нет ответа", "Domain not found": "Домен не найден", "Certificate problem": "Проблема с сертификатом",
+			"Text not found": "Нет нужного текста", "Robot check": "Проверка на робота", reasonNoAnswer: "Нет ответа", reasonNoSignal: "Нет сигнала", "Domain not found": "Домен не найден", "Certificate problem": "Проблема с сертификатом",
 			"Connection refused": "Соединение отклонено", "Connection dropped": "Соединение оборвалось", "Too many redirects": "Слишком много перенаправлений", reasonUnknown: "Запрос не удался",
 		},
 		noAnswerIn: "Нет ответа %d с", status: "Статус %d",
@@ -200,7 +200,7 @@ var wordsOfReports = map[string]*reportWords{
 		outageList: "Ausfälle", moreOutages: "Kürzere Ausfälle, die nicht in der Liste stehen: %s.", notOver: "dauert noch an",
 		zone: "Zeitzone: %s.",
 		reasons: map[string]string{
-			"Text not found": "Text fehlt", "Robot check": "Roboterprüfung", reasonNoAnswer: "Keine Antwort", "Domain not found": "Domain nicht gefunden", "Certificate problem": "Zertifikatsproblem",
+			"Text not found": "Text fehlt", "Robot check": "Roboterprüfung", reasonNoAnswer: "Keine Antwort", reasonNoSignal: "Kein Signal", "Domain not found": "Domain nicht gefunden", "Certificate problem": "Zertifikatsproblem",
 			"Connection refused": "Verbindung abgelehnt", "Connection dropped": "Verbindung abgebrochen", "Too many redirects": "Zu viele Weiterleitungen", reasonUnknown: "Anfrage fehlgeschlagen",
 		},
 		noAnswerIn: "Keine Antwort in %d s", status: "Status %d",

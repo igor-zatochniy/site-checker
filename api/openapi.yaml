@@ -16,6 +16,8 @@ tags:
     description: Many monitors at once, for dashboards and reports.
   - name: Clients
     description: Monitors that belong together, with one monthly report.
+  - name: Signals
+    description: Programs without an address, such as a bot or a backup, that report by themselves.
   - name: Session
     description: Browser sessions for the panel. API clients should send the API key instead.
 paths:
@@ -574,6 +576,185 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PanelSettings"
+  /api/v1/signals:
+    post:
+      tags: [Signals]
+      summary: Add a program that reports by itself
+      description: |
+        The answer is a monitor whose `url` is `signal:` and the name. The program calls
+        `/ping/` and the code from `signal.code` again and again. When the calls stay away for
+        `wait_seconds`, an incident opens. Before the first call nothing is missing, so there is
+        no incident. Works with `STORAGE_TYPE=file`.
+      operationId: createSignal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignalInput"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: There is something with this name already, or this installation keeps its data in PostgreSQL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "201":
+          description: The new monitor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+  /api/v1/signals/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MonitorID"
+    put:
+      tags: [Signals]
+      summary: Change the name or the wait of a program
+      description: The address stays the same. To pause or to delete the program, use the monitor.
+      operationId: changeSignal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignalInput"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: No program has this ID
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: There is something with this name already, or this installation keeps its data in PostgreSQL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: The changed monitor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+  /ping/{code}:
+    parameters:
+      - $ref: "#/components/parameters/SignalCode"
+    get:
+      tags: [Signals]
+      summary: Say that all is well
+      description: The code in the address is the only key. HEAD and POST do the same.
+      operationId: signal
+      security: []
+      responses:
+        "200":
+          description: The signal counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+        "404":
+          description: No program has this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      tags: [Signals]
+      summary: Say that all is well
+      description: The same as GET, for tools that can only send.
+      operationId: postSignal
+      security: []
+      responses:
+        "200":
+          description: The signal counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+        "404":
+          description: No program has this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+  /ping/{code}/fail:
+    parameters:
+      - $ref: "#/components/parameters/SignalCode"
+    get:
+      tags: [Signals]
+      summary: Say that something is wrong
+      description: The program runs, but not as it should. The incident ends with the next call that all is well.
+      operationId: signalFailure
+      security: []
+      responses:
+        "200":
+          description: The signal counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+        "404":
+          description: No program has this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    post:
+      tags: [Signals]
+      summary: Say what is wrong
+      description: The words of the program come into the message.
+      operationId: postSignalFailure
+      security: []
+      requestBody:
+        description: What is wrong, in a few words. The first 200 characters come into the message.
+        content:
+          text/plain:
+            schema:
+              type: string
+            example: The disk is full
+      responses:
+        "200":
+          description: The signal counts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+        "404":
+          description: No program has this address
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
   /api/v1/clients:
     get:
       tags: [Clients]
@@ -1333,6 +1514,13 @@ components:
       type: http
       scheme: bearer
   parameters:
+    SignalCode:
+      name: code
+      in: path
+      required: true
+      description: The secret end of the address, from `signal.code` of the monitor
+      schema:
+        type: string
     MonitorID:
       name: id
       in: path
@@ -1550,6 +1738,49 @@ components:
           type: string
           format: date-time
           description: When a pause ends by itself. Absent without such a pause.
+        signal:
+          $ref: "#/components/schemas/Signal"
+    Signal:
+      type: object
+      description: What is known about the calls of a program. Absent for a site.
+      required: [code, wait_seconds]
+      properties:
+        code:
+          type: string
+          description: The secret end of the address that the program calls
+        wait_seconds:
+          $ref: "#/components/schemas/SignalWait"
+        last_at:
+          type: string
+          format: date-time
+          description: The last call. Absent before the first one.
+        problem:
+          type: string
+          description: What the program said about itself in its last call. Absent if all is well.
+        problem_since:
+          type: string
+          format: date-time
+        resumed_at:
+          type: string
+          format: date-time
+          description: The end of the last pause. Silence during a pause does not count.
+    SignalInput:
+      type: object
+      required: [name, wait_seconds]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+          example: Night backup
+        wait_seconds:
+          $ref: "#/components/schemas/SignalWait"
+    SignalWait:
+      type: integer
+      minimum: 300
+      maximum: 2678400
+      description: How long the program may be silent before people get a message. Take a bit more than the time between two calls.
+      example: 93600
     ExpectedText:
       type: string
       maxLength: 200
@@ -1929,6 +2160,9 @@ components:
         other_places:
           type: boolean
           description: True if the program can ask other countries about a site.
+        signals:
+          type: boolean
+          description: True if programs without an address can report by themselves.
         bot:
           type: object
           description: How the Telegram bot talks. Absent if Telegram is not connected.

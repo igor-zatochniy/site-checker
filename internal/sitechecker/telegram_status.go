@@ -139,7 +139,7 @@ func (w telegramWriter) statusCard(items []MonitorOverview, failureThreshold int
 	case len(down) == 1:
 		incident := down[0].OpenIncident
 		card.banner = telegramBannerDown
-		card.text = fmt.Sprintf(w.down, name(down)) + "\n" + fmt.Sprintf(w.since, w.failureOf(down[0]), w.time(incident.FirstFailureAt, now), w.inARow(incident.FailureCount))
+		card.text = fmt.Sprintf(w.down, name(down)) + "\n" + w.whySince(down[0].Monitor.URL, w.failureOf(down[0]), w.time(incident.FirstFailureAt, now), incident.FailureCount)
 		if owner := w.ownerOf(down[0].Monitor.ID, down[0].Monitor.URL); owner != "" {
 			card.text += "\n" + fmt.Sprintf(w.ownedBy, owner)
 		}
@@ -153,13 +153,21 @@ func (w telegramWriter) statusCard(items []MonitorOverview, failureThreshold int
 			card.text = fmt.Sprintf(w.missed, name(failing), w.missedChecks(failing[0].OpenIncident.FailureCount))
 		}
 		card.text += "\n" + fmt.Sprintf(w.glitch, w.count(failureThreshold, w.failures))
+	case active == 1 && watched == 0 && isSignal(bySite[siteChecking][0].Monitor.URL):
+		card.banner = telegramBannerConnected
+		card.text = "<b>" + fmt.Sprintf(w.lineWaiting, name(bySite[siteChecking])) + "</b>"
 	case watched == 0:
 		card.banner = telegramBannerConnected
 		card.text = fmt.Sprintf(w.checking, w.count(active, w.siteForms))
 	case active == 1:
 		site := bySite[siteUp][0]
 		card.banner = telegramBannerAllUp
-		card.text = fmt.Sprintf(w.up, name(bySite[siteUp])) + "\n" + fmt.Sprintf(w.answeredIn, w.thousandths(site.Monitor.LastLatencyMS), w.checksRecap(made, failed))
+		card.text = fmt.Sprintf(w.up, name(bySite[siteUp])) + "\n"
+		if signal := site.Monitor.Signal; signal != nil {
+			card.text += fmt.Sprintf(w.lastSignal, w.time(signal.LastAt, now))
+		} else {
+			card.text += fmt.Sprintf(w.answeredIn, w.thousandths(site.Monitor.LastLatencyMS), w.checksRecap(made, failed))
+		}
 		if trouble := w.siteTrouble(site.Monitor, now); trouble != "" {
 			card.text += "\n" + fmt.Sprintf(w.but, trouble)
 		}
@@ -287,6 +295,9 @@ func (w telegramWriter) siteLine(site MonitorOverview, status siteStatus, now ti
 	case siteFailing:
 		return fmt.Sprintf(w.lineFailing, name, w.missedChecks(site.OpenIncident.FailureCount), lowerFirst(w.failureOf(site)))
 	case siteChecking:
+		if signal := site.Monitor.Signal; signal != nil && signal.LastAt.IsZero() {
+			return fmt.Sprintf(w.lineWaiting, name)
+		}
 		return fmt.Sprintf(w.lineChecking, name)
 	case sitePaused:
 		if !site.Monitor.ResumeAt.IsZero() {
@@ -296,6 +307,9 @@ func (w telegramWriter) siteLine(site MonitorOverview, status siteStatus, now ti
 	case siteTroubled:
 		return fmt.Sprintf("🟡 %s: %s", name, w.siteTrouble(site.Monitor, now))
 	default:
+		if signal := site.Monitor.Signal; signal != nil {
+			return fmt.Sprintf(w.lineSignal, name, w.uptime(site.Stats), w.time(signal.LastAt, now))
+		}
 		return fmt.Sprintf(w.lineUp, name, w.uptime(site.Stats), w.thousandths(site.Monitor.LastLatencyMS))
 	}
 }

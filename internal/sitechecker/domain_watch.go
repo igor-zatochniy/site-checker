@@ -124,7 +124,7 @@ func (s *MonitorStore) ClaimDomainLookups(limit int, retry time.Duration, now ti
 	}
 	var due []Monitor
 	for _, monitor := range s.byID {
-		if monitor.Enabled && !next(monitor).After(now) {
+		if monitor.Enabled && monitor.Signal == nil && !next(monitor).After(now) {
 			due = append(due, monitor)
 		}
 	}

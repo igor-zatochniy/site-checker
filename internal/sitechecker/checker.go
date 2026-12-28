@@ -40,6 +40,8 @@ type CheckResult struct {
 	ErrorHere string
 	// Places is what other places said, if this check asked them.
 	Places []PlaceAnswer
+	// FailingSince is set if the trouble began before this check.
+	FailingSince time.Time
 }
 
 type Checker struct {
@@ -200,6 +202,8 @@ func CheckRecordFromResult(result CheckResult) CheckRecord {
 		Elsewhere:   result.Elsewhere,
 		ErrorHere:   storableText(result.ErrorHere),
 		Places:      result.Places,
+
+		FailingSince: result.FailingSince,
 	}
 }
 

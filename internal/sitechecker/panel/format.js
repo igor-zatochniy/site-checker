@@ -103,10 +103,13 @@ export function every(seconds) {
 }
 
 export function siteName(url) {
+  // A program that reports by itself has a name instead of an address.
+  if (url.startsWith('signal:')) return url.slice('signal:'.length);
   return url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
 }
 
 const REASONS = [
+  { kind: 'signal', pattern: /^no signal$/, short: () => 'No signal' },
   { kind: 'text', pattern: /^expected text is not on the page/, short: () => 'Text not found' },
   { kind: 'robot', pattern: /^a robot check of the site/, short: () => 'Robot check' },
   { kind: 'timeout', pattern: /deadline exceeded|timeout|timed out/i, short: (_, wait) => (wait ? `No answer in ${wait} s` : 'No answer') },
@@ -120,6 +123,8 @@ const REASONS = [
 
 // Turns a technical error into a cause that a client manager understands.
 export function reason(error, statusCode, waitSeconds) {
+  const [, problem] = /^reported: (.+)$/s.exec(error || '') || [];
+  if (problem) return { kind: 'reported', short: sentence(problem) };
   const status = Number(/unexpected status(?: code)? (\d{3})/i.exec(error || '')?.[1] || (error ? 0 : statusCode)) || 0;
   if (status) return { kind: statusKind(status), status, short: `Status ${status}`, name: STATUS_NAMES[statusKind(status)] };
   const known = REASONS.find(({ pattern }) => pattern.test(error || ''));
@@ -140,6 +145,8 @@ function statusKind(status) {
 }
 
 const MEANINGS = {
+  signal: 'The program stopped, hangs, or cannot reach Site Checker. See whether it runs, and look into its log.',
+  reported: 'The program still runs, and these are its own words. Look into its log for more.',
   text: 'The site answers, but the text that you wait for is not on the page. It may be empty or show an error to visitors, so open it and look.',
   robot: 'The protection of the site, such as Cloudflare, lets only people in, so visitors can probably still open it. Ask the owner to allow the address of Site Checker.',
   timeout: 'The server is overloaded, or it hangs on a slow page. Start with the hosting panel.',

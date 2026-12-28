@@ -166,6 +166,15 @@ func (s *MonitorService) FailProcessing(ctx context.Context, lease ProcessingLea
 	return s.repo.MarkJobDead(ctx, lease, lastError)
 }
 
+// check opens the site, or looks whether the signals still come. The second
+// value is false if there is no result at all.
+func (s *MonitorService) check(ctx context.Context, monitor Monitor) (CheckResult, bool) {
+	if monitor.Signal != nil {
+		return s.lookAtSignal(monitor, time.Now().UTC())
+	}
+	return s.checker.CheckMonitor(ctx, monitor), true
+}
+
 func (s *MonitorService) StoreCheckResult(ctx context.Context, record CheckRecord, result CheckResult, lease ProcessingLease) error {
 	monitor, err := s.repo.AddCheck(ctx, record, lease, *s.alertPolicy.Load())
 	if err != nil {

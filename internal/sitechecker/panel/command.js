@@ -4,6 +4,7 @@ import { check, LABELS, openAdd, pauseForAnHour, rows, setEnabled, take } from '
 import { connected, openAlerts } from './alerts.js';
 import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { openNote } from './note.js';
+import { hasSignals, openSignal } from './signal.js';
 import { hasReports } from './monthly.js';
 import { clients, hasClients, openClient } from './clients.js';
 import { takenBy } from './store.js';
@@ -26,23 +27,25 @@ function found(query, all) {
 
 function siteActions(row, go) {
   const paused = row.status === 'paused';
+  const site = !row.monitor.signal;
   const free = row.status === 'down' && connected() && !takenBy(row.open_incident);
   return [
-    { text: 'Open the site page', run: () => go(`/sites/${row.id}`) },
+    { text: site ? 'Open the site page' : 'Open its page', run: () => go(`/sites/${row.id}`) },
     free ? { text: 'I am on it, no more reminders', run: () => take([row]) } : null,
-    paused ? null : { text: 'Check it now', run: () => check([row]) },
-    { text: 'Write a note for the client', run: () => openNote(row.monitor) },
-    { text: 'Open the client report', run: () => go(`/report?sites=${row.id}`) },
+    paused || !site ? null : { text: 'Check it now', run: () => check([row]) },
+    site ? { text: 'Write a note for the client', run: () => openNote(row.monitor) } : null,
+    site ? { text: 'Open the client report', run: () => go(`/report?sites=${row.id}`) } : null,
     paused ? null : { text: 'Pause for an hour', run: () => pauseForAnHour(row) },
     { text: paused ? 'Resume the checks' : 'Pause the checks', run: () => setEnabled([row], paused) },
   ].filter(Boolean);
 }
 
 function general(all, go) {
-  const active = all.filter((row) => row.status !== 'paused');
+  const active = all.filter((row) => row.status !== 'paused' && !row.monitor.signal);
   return [
     active.length ? { text: `Check ${active.length === 1 ? 'the site' : `all ${active.length} sites`} now`, run: () => check(active) } : null,
     { text: 'Add sites', run: openAdd },
+    hasSignals() ? { text: 'Watch a bot or a backup by its signals', run: () => openSignal() } : null,
     hasClients() ? { text: 'Open the clients', run: () => go('/clients') } : null,
     hasClients() ? { text: 'Add a client', run: () => openClient() } : null,
     { text: 'Open the incidents', run: () => go('/incidents') },

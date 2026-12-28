@@ -422,7 +422,7 @@ button.client-name:hover { text-decoration: underline; text-underline-offset: 4p
 .hero-site { padding-bottom: 0; }
 .back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin-top: -12px; color: inherit; font-weight: 500; text-decoration: none; }
 .address { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: inherit; font-size: 18px; overflow-wrap: anywhere; }
-.back:hover, .address:hover { color: inherit; text-decoration: underline; text-decoration-thickness: 2px; }
+.back:hover, a.address:hover { color: inherit; text-decoration: underline; text-decoration-thickness: 2px; }
 .hero-site h1 { font-size: clamp(36px, 5vw, 72px); }
 .chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 32px; margin-top: 30px; font-size: 17px; }
 .chart { position: relative; height: clamp(150px, 18vw, 230px); margin-top: 14px; }
@@ -449,7 +449,9 @@ button.client-name:hover { text-decoration: underline; text-underline-offset: 4p
 .help p { margin-top: 6px; max-width: 760px; }
 .help code { display: block; margin-top: 4px; font: 14px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 48px 72px; align-items: start; }
-.speed, .month { margin-bottom: 44px; }
+.speed, .month, .connect { margin-bottom: 44px; }
+.connect h2 { font-size: 24px; letter-spacing: -0.02em; }
+.calls > p { margin-top: 8px; max-width: 760px; color: var(--text); }
 .speed-said { min-height: 26px; }
 .speed-plot { margin-top: 18px; padding-left: 58px; }
 .speed-area { position: relative; height: 200px; }

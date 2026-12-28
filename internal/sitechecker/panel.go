@@ -52,6 +52,8 @@ type PanelSettings struct {
 	Bot *BotStatus `json:"bot,omitempty"`
 	// OtherPlaces tells that the program can ask other countries about a site.
 	OtherPlaces bool `json:"other_places,omitempty"`
+	// Signals tells that programs without an address can report by themselves.
+	Signals bool `json:"signals,omitempty"`
 }
 
 // PanelReports is what a report that a person makes in the panel shares with
@@ -126,6 +128,7 @@ func (h *APIHandler) getSettings(w http.ResponseWriter, _ *http.Request) {
 		settings.Reports = &reports
 	}
 	settings.OtherPlaces = h.otherPlaces != nil
+	_, settings.Signals = h.signals()
 	if h.telegramSender() != nil {
 		status := h.botSettings.Status()
 		settings.Bot = &status

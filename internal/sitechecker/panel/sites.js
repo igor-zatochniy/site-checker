@@ -9,14 +9,16 @@ import { openNote } from './note.js';
 import { hasCopies, openData } from './data.js';
 import { troubles } from './trouble.js';
 import { fromElsewhere } from './places.js';
+import { hasSignals, lastSignal, openSignal, silence, waitOf } from './signal.js';
 import { clients, groupSites, groupsSites, hasClients, openClient, ownerOf, summary } from './clients.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
 export const ORDER = { down: 0, failing: 1, new: 2, up: 3, paused: 4 };
 export const LABELS = { down: 'Down', failing: 'Failing', new: 'Checking', up: 'Up', paused: 'Paused' };
-const GROUPS = [['all', 'All'], ['down', 'Down'], ['up', 'Up'], ['paused', 'Paused']];
-const inGroup = (status, group) => group === 'all' || group === status || (group === 'down' && status === 'failing') || (group === 'up' && status === 'new');
+const GROUPS = [['all', 'All'], ['down', 'Down'], ['up', 'Up'], ['waiting', 'Waiting'], ['paused', 'Paused']];
+const silentSoFar = ({ monitor, status }) => status === 'new' && Boolean(monitor.signal) && !lastSignal(monitor);
+const inGroup = (row, group) => group === 'all' || group === row.status || (group === 'down' && row.status === 'failing') || (row.status === 'new' && group === (silentSoFar(row) ? 'waiting' : 'up'));
 
 const COLUMNS = {
   site: (row) => row.name,
@@ -35,7 +37,7 @@ export function rows() {
     status: statusOf(item),
     busy: state.busy.has(item.monitor.id),
   }));
-  const answers = all.filter((row) => row.status === 'up').map((row) => row.stats.average_latency_ms).sort((a, b) => a - b);
+  const answers = all.filter((row) => row.status === 'up' && !row.monitor.signal).map((row) => row.stats.average_latency_ms).sort((a, b) => a - b);
   const usual = answers[Math.floor(answers.length / 2)] || 0;
   for (const row of all) row.news = news(row, yesterday, usual);
   return all;
@@ -46,6 +48,8 @@ const SLOW = 1000;
 // What a person should know about a site, apart from its numbers.
 function news(row, yesterday, usual) {
   if (row.status === 'down') return { text: `Down since ${format.since(format.time(row.open_incident.first_failure_at))}${takenBy(row.open_incident) ? `, ${takenBy(row.open_incident)}` : ''}` };
+  if (silentSoFar(row)) return { text: 'Waiting for the first signal' };
+  if (row.status === 'failing' && row.monitor.signal) return { text: silence(row.monitor, row.open_incident) };
   if (row.status === 'failing') return { text: `Missed ${format.plural(row.open_incident.failure_count, 'check')}, it may be a short glitch` };
   if (row.status !== 'up') return null;
   const [outage] = outagesSince(yesterday, row.id);
@@ -53,7 +57,7 @@ function news(row, yesterday, usual) {
   const [trouble] = troubles(row.monitor);
   if (trouble) return { text: trouble.short };
   const times = Math.floor(row.stats.average_latency_ms / usual);
-  if (state.overview.items.length > 2 && row.stats.average_latency_ms >= SLOW && times >= 2) {
+  if (!row.monitor.signal && state.overview.items.length > 2 && row.stats.average_latency_ms >= SLOW && times >= 2) {
     return { text: `${times === 2 ? 'Twice as slow as' : `${format.word(times)} times slower than`} the others` };
   }
   return null;
@@ -63,7 +67,7 @@ function visible(all) {
   const query = list.query.trim().toLowerCase();
   const value = COLUMNS[list.sort];
   return all
-    .filter((row) => inGroup(row.status, list.filter) && (!query || row.name.toLowerCase().includes(query) || ownerOf(row.id)?.name.toLowerCase().includes(query)))
+    .filter((row) => inGroup(row, list.filter) && (!query || row.name.toLowerCase().includes(query) || ownerOf(row.id)?.name.toLowerCase().includes(query)))
     .sort((a, b) => {
       const [x, y] = [value(a), value(b)];
       return ((x > y) - (x < y)) * list.direction || a.name.localeCompare(b.name);
@@ -78,6 +82,8 @@ function cause(row) {
 export function answer(row) {
   if (row.busy) return 'Checking';
   if (row.status === 'paused') return row.monitor.resume_at ? `Paused until ${format.clock(format.time(row.monitor.resume_at))}` : 'Not checked';
+  if (row.monitor.signal && row.status === 'new') return lastSignal(row.monitor) ? 'Waiting' : 'No signal yet';
+  if (row.monitor.signal && row.status === 'up') return format.sentence(format.ago(lastSignal(row.monitor)));
   if (row.status === 'new') return row.recent_checks.length ? 'Waiting' : 'First check';
   if (row.status === 'up') return format.milliseconds(row.monitor.last_latency_ms || 0);
   return cause(row).short;
@@ -106,11 +112,18 @@ function banner(all) {
   if (failing.length) {
     const first = failing[0];
     const count = first.open_incident.failure_count;
+    if (failing.length === 1 && first.monitor.signal) {
+      return hero('failing', `${first.name} is ${/^no signal/.test(first.monitor.last_error || first.open_incident.last_error) ? 'late' : 'in trouble'}`,
+        `${silence(first.monitor, first.open_incident)}. You get a message if this does not end soon.`);
+    }
     return hero('failing', failing.length === 1 ? `${first.name} missed ${count === 1 ? 'a check' : `${count} checks`}` : `${failing.length} sites missed a check`,
       `${failing.length === 1 ? `${cause(first).short}. ` : ''}It may be a short glitch. A site counts as down after ${threshold()} failures in a row.`,
       { actions: h('button', { type: 'button', class: 'button line', onClick: () => check(failing) }, failing.some((row) => row.busy) ? 'Checking' : 'Check now') });
   }
   if (!active.length) return hero('paused', 'All checks are paused', 'Nobody hears about an outage until you resume them.');
+  if (!watched.length && fresh.every((row) => row.monitor.signal && !lastSignal(row.monitor))) {
+    return hero('up', `Waiting for ${fresh.length === 1 ? fresh[0].name : 'the first signals'}`, 'Its address is on its page. Until the first signal comes, nobody gets a message.');
+  }
   if (!watched.length) return hero('up', `Checking ${fresh.length === 1 ? fresh[0].name : `${fresh.length} sites`}`, 'The first results arrive in a few seconds.');
   return hero('up', watched.length === 1 ? `${watched[0].name} is up` : `All ${format.number(watched.length)} up`, recap(all), { big: watched.length > 1, strip: sharedDay() });
 }
@@ -129,6 +142,7 @@ function downBanner(down) {
   const since = new Date(Math.min(...starts));
   const [first] = down;
   const single = down.length === 1;
+  const site = single && !first.monitor.signal;
   const free = down.filter((row) => !takenBy(row.open_incident));
   const silent = !connected() && !trouble();
   const taken = free.length < down.length ? takenBy(down.find((row) => takenBy(row.open_incident)).open_incident) : '';
@@ -142,9 +156,10 @@ function downBanner(down) {
       silent ? [' Nobody got a message. ', h('button', { type: 'button', class: 'link on-color', onClick: openAlerts }, 'Connect messages')] : null], {
       actions: [
         lead ? h('button', { type: 'button', class: 'button dark', onClick: () => take(free) }, 'I am on it') : null,
-        single ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: first.monitor.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the site', hidden(' in a new tab')) : null,
-        single ? h('button', { type: 'button', class: 'button line', onClick: () => openNote(first.monitor) }, 'Note for the client') : null,
-        h('button', { type: 'button', class: 'button line', onClick: () => check(down) }, down.some((row) => row.busy) ? 'Checking' : 'Check now'),
+        site ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: first.monitor.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the site', hidden(' in a new tab')) : null,
+        site ? h('button', { type: 'button', class: 'button line', onClick: () => openNote(first.monitor) }, 'Note for the client') : null,
+        single && !site ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: `/sites/${first.id}` }, 'Show its history') : null,
+        down.some((row) => !row.monitor.signal) ? h('button', { type: 'button', class: 'button line', onClick: () => check(down) }, down.some((row) => row.busy) ? 'Checking' : 'Check now') : null,
       ],
       aside: h('div', { class: 'timer', role: 'timer', 'aria-label': `Down for ${format.duration(Date.now() - since)}` }, h('span', { 'data-since': String(+since), 'aria-hidden': 'true' }, format.stopwatch(Date.now() - since))),
       strip: single ? h('div', { class: 'strip' }, h('div', { class: 'bars bars-wide', role: 'img', 'aria-label': `The last ${format.plural(checks.length, 'check')}, ${checks.filter((point) => !point.success).length} failed` }, bars(checks))) : sharedDay(),
@@ -154,18 +169,19 @@ function downBanner(down) {
 // What happened so far, step by step.
 function steps(row) {
   const { open_incident: incident, monitor } = row;
+  const silent = monitor.signal && cause(row).kind === 'signal';
   const start = format.time(incident.first_failure_at);
   const alerted = format.time(incident.last_alerted_at);
   const taken = format.time(incident.acknowledged_at);
   const next = Math.round((format.time(monitor.next_check_at) - Date.now()) / 1000);
   const step = (when, title, text, later = false) => h('li', { class: later ? 'is-later' : null }, h('span', { class: 'step-time' }, when), h('strong', {}, title), h('span', {}, text));
   return h('ol', { class: 'story', 'aria-label': 'What happened so far', key: 'story' },
-    step(format.since(start), 'The first failed check', monitor.last_status_code && monitor.last_status_code !== monitor.expected_status ? `Status ${monitor.last_status_code} instead of ${monitor.expected_status}` : cause(row).short),
-    alerted ? step(format.since(alerted), incident.alert_count > 1 ? `${format.plural(incident.alert_count, 'message')} so far` : 'You got a message', trouble() ? 'It has not arrived yet' : incident.alert_count > 1 ? 'The time is the time of the last one' : `After ${format.plural(threshold(), 'failure')} in a row`)
+    monitor.signal ? step(format.since(start), silent ? 'The last signal' : 'The program reported a problem', silent ? `Nothing came after it for ${waitOf(monitor)}` : cause(row).short) : step(format.since(start), 'The first failed check', monitor.last_status_code && monitor.last_status_code !== monitor.expected_status ? `Status ${monitor.last_status_code} instead of ${monitor.expected_status}` : cause(row).short),
+    alerted ? step(format.since(alerted), incident.alert_count > 1 ? `${format.plural(incident.alert_count, 'message')} so far` : 'You got a message', trouble() ? 'It has not arrived yet' : incident.alert_count > 1 ? 'The time is the time of the last one' : monitor.signal ? (silent ? `After ${waitOf(monitor)} of silence` : 'It did not end by itself') : `After ${format.plural(threshold(), 'failure')} in a row`)
       : step('No message', connected() ? 'Messages came later' : 'Messages are not connected', 'So nobody heard about it'),
-    taken ? step(format.since(taken), format.sentence(takenBy(incident)), 'No more messages until the site is back')
-      : step(format.since(format.time(monitor.last_checked_at) || start), 'Still down', `${format.plural(incident.failure_count, 'failed check')} in a row`),
-    step(row.busy ? 'Now' : next > 0 ? `In ${format.plural(next, 'second')}` : 'In a moment', 'The next check', connected() ? 'You hear at once when the site is back' : 'The page changes when the site is back', true));
+    taken ? step(format.since(taken), format.sentence(takenBy(incident)), `No more messages until ${monitor.signal ? 'it' : 'the site'} is back`)
+      : step(format.since(format.time(monitor.last_checked_at) || start), silent ? 'Still silent' : 'Still down', monitor.signal ? 'Site Checker looks every minute' : `${format.plural(incident.failure_count, 'failed check')} in a row`),
+    step(row.busy ? 'Now' : next > 0 ? `In ${format.plural(next, 'second')}` : 'In a moment', monitor.signal ? 'The next look' : 'The next check', `${connected() ? 'You hear at once' : 'The page changes'} when ${monitor.signal ? 'it' : 'the site'} is back`, true));
 }
 
 export async function take(targets, reload = refresh) {
@@ -173,7 +189,7 @@ export async function take(targets, reload = refresh) {
   const done = targets.filter((_, index) => !results[index].error);
   await reload();
   if (!done.length) return say(failure(results[0].error, 'This was not saved. Try again.'));
-  return say(`${onDesktop() ? 'You are on it' : 'Marked'}. No more messages until ${done.length === 1 ? 'the site is' : 'the sites are'} back.`, {
+  return say(`${onDesktop() ? 'You are on it' : 'Marked'}. No more messages until ${done.length > 1 ? 'the sites are' : done[0].monitor.signal ? 'it is' : 'the site is'} back.`, {
     label: 'Undo',
     run: async () => {
       await inParallel(done, (row) => api.unacknowledge(row.open_incident.id));
@@ -209,7 +225,10 @@ function recap(all) {
 
 // Actions
 
-export async function check(targets) {
+export async function check(chosen) {
+  // Nobody can call a program that has no address.
+  const targets = chosen.filter((row) => !row.monitor.signal);
+  if (!targets.length) return say('This program calls by itself. There is nothing to check from here.');
   const results = await inParallel(targets, (row) => checkNow(row.monitor));
   forgetDay();
   await refresh();
@@ -307,7 +326,7 @@ async function followFirstChecks() {
   for (let round = 0; round < 30 && state.phase === 'ready'; round++) {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await refresh();
-    if (!state.overview?.items.some((item) => statusOf(item) === 'new')) break;
+    if (!state.overview?.items.some((item) => statusOf(item) === 'new' && !item.monitor.signal)) break;
   }
   following = false;
 }
@@ -350,7 +369,8 @@ export function openAdd() {
           h('input', { id: 'rule-words', maxlength: 200, value: form.words, 'aria-describedby': 'rule-words-hint', onInput: (event) => { form.words = event.target.value; update(); } }),
           h('span', { id: 'rule-words-hint', class: 'hint' }, 'Without this text the site counts as down, even if it answers. Good for the name of a shop or the button to buy.')),
         h('span', { id: 'rule-error', class: 'error', role: 'alert' }, form.ruleError)),
-      h('button', { type: 'submit', class: 'button big' }, form.busy ? 'Adding' : total > 1 ? `Add ${total} sites` : 'Add the site'));
+      h('button', { type: 'submit', class: 'button big' }, form.busy ? 'Adding' : total > 1 ? `Add ${total} sites` : 'Add the site'),
+      hasSignals() ? h('p', { class: 'hint' }, 'A bot or a backup without an address? ', h('button', { type: 'button', class: 'link', onClick: () => { controls.close(); openSignal(); } }, 'Watch it by its signals')) : null);
   }, { drawer: true, label: 'add-title' });
 }
 
@@ -363,7 +383,8 @@ function firstRun() {
     h('form', { class: 'panel', novalidate: true, onSubmit: (event) => { event.preventDefault(); add(first, changed); } },
       addressField(first, changed),
       h('button', { type: 'submit', class: 'button big' }, first.busy ? 'Adding' : total > 1 ? `Watch ${total} sites` : 'Start watching'),
-      hasCopies() ? h('p', { class: 'hint' }, 'Moving from another computer? ', h('button', { type: 'button', class: 'link', onClick: openData }, 'Load a copy of your data')) : null));
+      hasCopies() ? h('p', { class: 'hint' }, 'Moving from another computer? ', h('button', { type: 'button', class: 'link', onClick: openData }, 'Load a copy of your data')) : null,
+      hasSignals() ? h('p', { class: 'hint' }, 'A bot or a backup without an address? ', h('button', { type: 'button', class: 'link', onClick: () => openSignal() }, 'Watch it by its signals')) : null));
 }
 
 // The way from the first site to the first happy client
@@ -439,7 +460,8 @@ const groupRow = (client, sites, everyShown) => h('tr', { role: 'row', key: `cli
       client && sites.length > 1 ? summary(sites) : null)));
 
 // A column that says the same in every row says it once, under the table.
-const sameRhythm = (all) => new Set(all.map((row) => row.monitor.interval_seconds)).size === 1;
+const rhythms = (all) => new Set(all.filter((row) => !row.monitor.signal).map((row) => row.monitor.interval_seconds));
+const sameRhythm = (all) => rhythms(all).size < 2;
 
 function tableRow(row, everyShown) {
   const paused = row.status === 'paused';
@@ -452,8 +474,8 @@ function tableRow(row, everyShown) {
     h('td', { role: 'cell', class: 'c-bars' }, siteDay(row.id, row.name)),
     h('td', { role: 'cell', class: 'c-answer' }, answer(row)),
     h('td', { role: 'cell', class: 'c-uptime' }, h('span', { class: 'small-label' }, 'Uptime '), format.percent(row.stats)),
-    everyShown ? h('td', { role: 'cell', class: 'c-every' }, format.every(row.monitor.interval_seconds)) : null,
-    h('td', { role: 'cell', class: 'c-act' }, h('button', {
+    everyShown ? h('td', { role: 'cell', class: 'c-every' }, row.monitor.signal ? 'By itself' : format.every(row.monitor.interval_seconds)) : null,
+    h('td', { role: 'cell', class: 'c-act' }, row.monitor.signal && !paused ? null : h('button', {
       type: 'button', class: `icon-button${row.busy ? ' is-busy' : ''}`, title: paused ? 'Resume' : 'Check now', 'aria-label': `${paused ? 'Resume' : row.busy ? 'Checking' : 'Check'} ${row.name}${paused || row.busy ? '' : ' now'}`,
       onClick: () => (paused ? setEnabled([row], true) : check([row])),
     }, paused ? icons.resume() : icons.again())));
@@ -468,7 +490,7 @@ function bulk(all) {
     allPaused ? null : h('button', { type: 'button', class: 'button small', onClick: () => { list.picked.clear(); check(picked.filter((row) => row.status !== 'paused')); } }, 'Check now'),
     h('button', { type: 'button', class: 'button small quiet', onClick: () => setEnabled(picked.filter((row) => (row.status === 'paused') === allPaused), allPaused) }, allPaused ? 'Resume' : 'Pause'),
     h('a', { class: 'button small quiet', href: `/report?sites=${picked.map((row) => row.id).join(',')}`, onClick: () => list.picked.clear() }, 'Report'),
-    hasClients() ? h('button', { type: 'button', class: 'button small quiet', onClick: () => { const ids = picked.map((row) => row.id); list.picked.clear(); changed(); openClient(null, { site_ids: ids }); } }, 'Make a client') : null,
+    hasClients() ? h('button', { type: 'button', class: 'button small quiet', onClick: () => { const ids = picked.filter((row) => !row.monitor.signal).map((row) => row.id); list.picked.clear(); changed(); openClient(null, { site_ids: ids }); } }, 'Make a client') : null,
     h('button', { type: 'button', class: 'button small ghost', onClick: () => { list.picked.clear(); changed(); } }, 'Clear'));
 }
 
@@ -479,11 +501,12 @@ export function sitesView() {
 
   const frame = { banner: banner(all) };
   const [only] = all;
-  if (all.length === 1 && only.status !== 'paused') return shell('Sites', [only.status === 'down' ? steps(only) : dayAxis(), setup(all), oneSite(only), offers(all)], frame);
+  const [rhythm] = rhythms(all);
+  if (all.length === 1 && only.status !== 'paused' && !only.monitor.signal) return shell('Sites', [only.status === 'down' ? steps(only) : dayAxis(), setup(all), oneSite(only), offers(all)], frame);
 
   const shown = visible(all);
   const down = all.filter((row) => row.status === 'down');
-  const groups = GROUPS.map(([id, label]) => [id, label, all.filter((row) => inGroup(row.status, id)).length]).filter(([id, , total]) => id === 'all' || total || list.filter === id);
+  const groups = GROUPS.map(([id, label]) => [id, label, all.filter((row) => inGroup(row, id)).length]).filter(([id, , total]) => id === 'all' || total || list.filter === id);
   return shell('Sites', [
     down.length === 1 ? steps(down[0]) : frame.banner.classList.contains('has-strip') ? dayAxis() : null,
     setup(all),
@@ -497,7 +520,7 @@ export function sitesView() {
     shown.length ? table(all, shown) : h('div', { class: 'nothing' },
       h('p', {}, list.query ? `No site matches “${list.query}”.` : 'No sites here right now.'),
       h('button', { type: 'button', class: 'link', onClick: () => { Object.assign(list, { filter: 'all', query: '' }); changed(); } }, 'Show all sites')),
-    h('p', { class: 'updated', key: 'updated' }, sameRhythm(all) ? `Every site is checked ${only.monitor.interval_seconds === 60 ? 'once a minute' : `every ${format.duration(only.monitor.interval_seconds * 1000).replace(/^1 /, '')}`}. ` : '', `Updated ${format.ago(state.overviewAt)}.`, computerLine()),
+    h('p', { class: 'updated', key: 'updated' }, rhythms(all).size === 1 ? `Every site is checked ${rhythm === 60 ? 'once a minute' : `every ${format.duration(rhythm * 1000).replace(/^1 /, '')}`}. ` : '', `Updated ${format.ago(state.overviewAt)}.`, computerLine()),
     offers(all),
     bulk(all),
   ], frame);

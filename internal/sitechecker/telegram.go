@@ -389,6 +389,25 @@ func (s *TelegramSender) writer() telegramWriter {
 	return writer
 }
 
+// The words of a program about itself can hold anything, so they must not break
+// the message.
+func (w telegramWriter) reason(lastError string, statusCode int) string {
+	return html.EscapeString(w.botLanguage.reason(lastError, statusCode))
+}
+
+func (w telegramWriter) failureOf(site MonitorOverview) string {
+	return html.EscapeString(w.botLanguage.failureOf(site))
+}
+
+// whySince says what is wrong. Looks for a signal are not checks that anybody
+// would count.
+func (w telegramWriter) whySince(address, reason, since string, failures int) string {
+	if isSignal(address) {
+		return fmt.Sprintf(w.sinceAll, capitalized(reason), since)
+	}
+	return fmt.Sprintf(w.since, reason, since, w.inARow(failures))
+}
+
 // ownerOf leaves out a client who is called like the site.
 func (w telegramWriter) ownerOf(siteID, address string) string {
 	name := w.owner(siteID)
@@ -422,9 +441,10 @@ func (w telegramWriter) alertCard(events []AlertPayload) telegramCard {
 	}
 	card.language = w.Code
 	if w.listens {
+		site := !isSignal(events[0].URL)
 		if events[0].topic() != alertTopicRecovery {
 			card.actions = append(card.actions, telegramButton{Text: w.take, CallbackData: telegramCommandTake})
-			if single {
+			if single && site {
 				card.actions = append(card.actions, telegramButton{Text: w.check, CallbackData: strings.Join([]string{telegramCommandCheck, events[0].MonitorID, telegramNewMessage}, ":")})
 			}
 		}
@@ -432,8 +452,12 @@ func (w telegramWriter) alertCard(events []AlertPayload) telegramCard {
 		if single {
 			note.CallbackData += ":" + events[0].MonitorID
 		}
-		card.actions = append(card.actions, note)
-		card.actions[0].Style = telegramStyleMain
+		if site || !single {
+			card.actions = append(card.actions, note)
+		}
+		if len(card.actions) > 0 {
+			card.actions[0].Style = telegramStyleMain
+		}
 	} else if len(card.buttons) > 0 {
 		card.buttons[0].Style = telegramStyleMain
 	}
@@ -453,7 +477,7 @@ func (w telegramWriter) siteAlert(payload AlertPayload) telegramCard {
 		if payload.topic() == alertTopicReminder {
 			card.banner, card.text = telegramBannerStillDown, fmt.Sprintf(w.stillDown, name)
 		}
-		card.text += "\n" + fmt.Sprintf(w.since, w.reason(payload.Error, payload.StatusCode), w.time(payload.StartedAt, payload.CheckedAt), w.inARow(payload.ConsecutiveFailures))
+		card.text += "\n" + w.whySince(payload.URL, w.reason(payload.Error, payload.StatusCode), w.time(payload.StartedAt, payload.CheckedAt), payload.ConsecutiveFailures)
 		if payload.Error == errRobotCheck {
 			card.text += "\n" + w.robot
 		}
@@ -601,6 +625,9 @@ func isPublicAddress(address string) bool {
 }
 
 func siteName(rawURL string) string {
+	if name, found := strings.CutPrefix(rawURL, signalScheme); found {
+		return name
+	}
 	name := strings.TrimPrefix(strings.TrimPrefix(rawURL, "https://"), "http://")
 	return strings.TrimSuffix(name, "/")
 }
@@ -608,6 +635,7 @@ func siteName(rawURL string) string {
 const (
 	reasonStatus   = "Status"
 	reasonNoAnswer = "No answer"
+	reasonNoSignal = "No signal"
 	reasonUnknown  = "Request failed"
 )
 
@@ -617,6 +645,7 @@ var failureReasons = []struct {
 }{
 	{regexp.MustCompile(`^` + errExpectedTextMissing), "Text not found"},
 	{regexp.MustCompile(`^` + errRobotCheck), "Robot check"},
+	{regexp.MustCompile(`^` + errNoSignal + `$`), reasonNoSignal},
 	{regexp.MustCompile(`(?i)deadline exceeded|timeout|timed out`), reasonNoAnswer},
 	{regexp.MustCompile(`(?i)no such host|server misbehaving|lookup `), "Domain not found"},
 	{regexp.MustCompile(`(?i)x509|certificate|tls:`), "Certificate problem"},
@@ -627,6 +656,9 @@ var failureReasons = []struct {
 
 // failureReason turns a technical error into the words that the panel uses.
 func failureReason(lastError string, statusCode int) string {
+	if problem, found := strings.CutPrefix(lastError, errSignalProblem); found {
+		return problem // in the words of the program itself
+	}
 	if statusCode != 0 && lastError != errExpectedTextMissing && lastError != errRobotCheck {
 		return fmt.Sprintf(reasonStatus+" %d", statusCode)
 	}

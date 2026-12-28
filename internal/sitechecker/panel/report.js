@@ -38,7 +38,7 @@ export async function load() {
   try {
     const data = await api.report({ from, to, buckets, ids: report.chosen ? [...report.chosen] : [] });
     if (version !== report.version) return;
-    report.data = { from, to, items: data.items, absences: data.absences };
+    report.data = { from, to, items: data.items.filter(({ monitor }) => !monitor.signal), absences: data.absences };
   } catch {
     if (version !== report.version) return;
     report.failed = true;
@@ -204,7 +204,7 @@ function sheet(t, data, found, period) {
 
 let reloadTimer;
 function sitePicker() {
-  const sites = (state.overview?.items || []).map((item) => ({ id: item.monitor.id, name: format.siteName(item.monitor.url) })).sort((a, b) => a.name.localeCompare(b.name));
+  const sites = (state.overview?.items || []).filter((item) => !item.monitor.signal).map((item) => ({ id: item.monitor.id, name: format.siteName(item.monitor.url) })).sort((a, b) => a.name.localeCompare(b.name));
   const isChosen = (id) => !report.chosen || report.chosen.has(id);
   const total = sites.filter(({ id }) => isChosen(id)).length;
   const set = (ids) => { report.chosen = ids.size === sites.length ? null : ids; changed(); clearTimeout(reloadTimer); reloadTimer = setTimeout(load, 350); };

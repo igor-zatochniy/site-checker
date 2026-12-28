@@ -83,6 +83,8 @@ type Monitor struct {
 	OnlyHereError string    `json:"only_here_error,omitempty"`
 	// ResumeAt is set during a pause that ends by itself.
 	ResumeAt time.Time `json:"resume_at,omitzero"`
+	// Signal is set if this is not a site but a program that reports by itself.
+	Signal *MonitorSignal `json:"signal,omitempty"`
 }
 
 type CheckRecord struct {
@@ -100,6 +102,8 @@ type CheckRecord struct {
 	Elsewhere bool          `json:"elsewhere,omitempty"`
 	ErrorHere string        `json:"-"`
 	Places    []PlaceAnswer `json:"-"`
+	// FailingSince is set if the trouble is older than the check that found it.
+	FailingSince time.Time `json:"-"`
 }
 
 type CheckJobRecord struct {
@@ -241,6 +245,10 @@ func (patch MonitorPatch) apply(monitor Monitor, policy *NetworkPolicy) (updated
 			return Monitor{}, false, fmt.Errorf("%w: pause_minutes and enabled do not go together", ErrInvalidMonitor)
 		}
 		updated.Enabled, updated.ResumeAt = false, time.Now().UTC().Add(time.Duration(*patch.PauseMinutes)*time.Minute)
+	}
+	if monitor.Signal != nil {
+		updated, err = patch.applyToSignal(updated)
+		return updated, false, err
 	}
 	if patch.ClientLanguage != nil {
 		updated.ClientLanguage = *patch.ClientLanguage
@@ -467,6 +475,9 @@ func (s *MonitorStore) Update(id string, patch MonitorPatch) (Monitor, error) {
 	updated.UpdatedAt = now
 	if updated.Enabled {
 		updated.Status = monitorStatusActive
+		if enabledChanged {
+			updated.resumed(now)
+		}
 		switch {
 		case checkSemanticsChanged || (enabledChanged && !monitor.Enabled):
 			updated.NextCheckAt = now
@@ -584,6 +595,7 @@ func (s *MonitorStore) ClaimDueJobsWithMaxAttempts(limit int, now time.Time, lea
 		if !monitor.Enabled && !monitor.ResumeAt.IsZero() && !monitor.ResumeAt.After(now) {
 			monitor.Enabled, monitor.Status, monitor.ResumeAt = true, monitorStatusActive, time.Time{}
 			monitor.NextCheckAt, monitor.UpdatedAt = now, now
+			monitor.resumed(now)
 			s.byID[id] = monitor
 		}
 	}
@@ -1136,6 +1148,9 @@ func (s *MonitorStore) updateIncident(record CheckRecord, now time.Time) (Incide
 		Elsewhere:      record.Places,
 		CreatedAt:      now,
 		UpdatedAt:      now,
+	}
+	if !record.FailingSince.IsZero() {
+		incident.FirstFailureAt = record.FailingSince.UTC()
 	}
 	s.incidents[incident.ID] = incident
 	s.openIncidentByMonitor[record.MonitorID] = incident.ID

@@ -101,7 +101,7 @@ export function openClient(client, preset = {}) {
 
 function sitesField(form, client, update) {
   const query = form.query.trim().toLowerCase();
-  const all = (state.overview?.items || []).map(({ monitor }) => ({ id: monitor.id, name: format.siteName(monitor.url) })).sort((a, b) => a.name.localeCompare(b.name));
+  const all = (state.overview?.items || []).filter(({ monitor }) => !monitor.signal).map(({ monitor }) => ({ id: monitor.id, name: format.siteName(monitor.url) })).sort((a, b) => a.name.localeCompare(b.name));
   const toggle = (id) => {
     form.site_ids = form.site_ids.includes(id) ? form.site_ids.filter((other) => other !== id) : [...form.site_ids, id];
     update();

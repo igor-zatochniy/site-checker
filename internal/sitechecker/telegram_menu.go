@@ -185,7 +185,7 @@ func (s *TelegramSender) siteMenu(ctx context.Context, id string) (telegramCard,
 		return telegramCard{}, err
 	}
 	card := w.siteCard(items[index], incidents, s.monitors.failuresOfOutage(), now)
-	if s.monitors.reports != nil {
+	if s.monitors.reports != nil && items[index].Monitor.Signal == nil {
 		row := &card.rows[1]
 		*row = append(*row, telegramButton{Text: w.pdf, CallbackData: telegramCommandReport + ":" + s.monitors.reports.idOf(id)})
 	}
@@ -199,7 +199,7 @@ func (w telegramWriter) siteCard(item MonitorOverview, incidents []Incident, thr
 	monitor := item.Monitor
 	name := html.EscapeString(siteName(monitor.URL))
 	var lines []string
-	status := statusOfSite(item, threshold, now)
+	status, signal := statusOfSite(item, threshold, now), monitor.Signal
 	answered := func() {
 		if !monitor.LastCheckedAt.IsZero() && monitor.LastLatencyMS > 0 && monitor.LastError == "" {
 			lines = append(lines, fmt.Sprintf(w.lastAnswer, w.thousandths(monitor.LastLatencyMS), w.time(monitor.LastCheckedAt, now)))
@@ -209,11 +209,15 @@ func (w telegramWriter) siteCard(item MonitorOverview, incidents []Incident, thr
 	case siteDown, siteFailing:
 		incident, since := item.OpenIncident, w.time(item.OpenIncident.FirstFailureAt, now)
 		if status == siteDown {
-			lines = append(lines, fmt.Sprintf(w.down, name), fmt.Sprintf(w.since, w.failureOf(item), since, w.inARow(incident.FailureCount)))
+			lines = append(lines, fmt.Sprintf(w.down, name), w.whySince(monitor.URL, w.failureOf(item), since, incident.FailureCount))
 		} else {
 			lines = append(lines, fmt.Sprintf(w.missed, name, w.missedChecks(incident.FailureCount)), fmt.Sprintf(w.sinceAll, w.failureOf(item), since))
 		}
 	case siteChecking:
+		if signal != nil && signal.LastAt.IsZero() {
+			lines = append(lines, "<b>"+fmt.Sprintf(w.lineWaiting, name)+"</b>", w.noSignalYet)
+			break
+		}
 		lines = append(lines, "<b>"+fmt.Sprintf(w.lineChecking, name)+"</b>")
 	case sitePaused:
 		lines = append(lines, fmt.Sprintf(w.paused, name))
@@ -222,7 +226,11 @@ func (w telegramWriter) siteCard(item MonitorOverview, incidents []Incident, thr
 		}
 	default:
 		lines = append(lines, fmt.Sprintf(w.up, name))
-		answered()
+		if signal != nil {
+			lines = append(lines, fmt.Sprintf(w.lastSignal, w.time(signal.LastAt, now)))
+		} else {
+			answered()
+		}
 	}
 	if trouble := w.siteTrouble(monitor, now); trouble != "" && monitor.Enabled {
 		lines = append(lines, fmt.Sprintf(w.but, trouble))
@@ -233,7 +241,9 @@ func (w telegramWriter) siteCard(item MonitorOverview, incidents []Incident, thr
 	if item.Stats.ChecksTotal > 0 {
 		lines = append(lines, fmt.Sprintf(w.uptimeWeek, w.uptime(item.Stats)))
 	}
-	if monitor.Enabled {
+	if monitor.Enabled && signal != nil {
+		lines = append(lines, fmt.Sprintf(w.silence, w.duration(time.Duration(signal.WaitSeconds)*time.Second)))
+	} else if monitor.Enabled {
 		lines = append(lines, w.every(time.Duration(monitor.IntervalSeconds)*time.Second))
 	}
 	lines = append(lines, "")
@@ -251,7 +261,12 @@ func (w telegramWriter) siteCard(item MonitorOverview, incidents []Incident, thr
 	if !monitor.Enabled {
 		first = []telegramButton{{Text: w.resume, CallbackData: telegramCommandResume + ":" + monitor.ID, Style: telegramStyleMain}}
 	}
-	card.rows = [][]telegramButton{first, {{Text: w.note, CallbackData: telegramCommandNote + ":" + monitor.ID}}}
+	if signal != nil {
+		// Nobody can call a program that has no address, and no client reads about it.
+		card.rows = [][]telegramButton{first[len(first)-1:]}
+	} else {
+		card.rows = [][]telegramButton{first, {{Text: w.note, CallbackData: telegramCommandNote + ":" + monitor.ID}}}
+	}
 	var links []telegramButton
 	if isPublicAddress(monitor.URL) {
 		links = append(links, telegramButton{Text: w.site, URL: monitor.URL})

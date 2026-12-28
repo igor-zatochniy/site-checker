@@ -51,6 +51,24 @@ The command shows the address of the panel and its password. The domain must alr
 
 A server that is down cannot write to you. Press **Watch this server** at the bottom of the panel and paste the ping address of a free check at [Healthchecks.io](https://healthchecks.io), with a period of 1 minute and a grace time of 5 minutes. Site Checker calls it every minute, but only while every site gets its checks in time. If the server, its network, or the checks stop, Healthchecks.io writes to you.
 
+### Programs that report by themselves
+
+A bot, a backup, or a nightly export has no page that Site Checker could open. So it works the other way round: the program calls Site Checker when all is well, and you get a message when the calls stop.
+
+1. Press **Add sites**, then **Watch it by its signals**. Give the program a name and say how often it calls: every minute, every hour, every day.
+2. Copy the address and open it at the end of the program. For a job in cron, one more command is enough:
+
+```bash
+/usr/local/bin/backup.sh && curl -fsS -m 10 --retry 3 -o /dev/null https://checks.example.com/ping/your-code
+```
+
+- **You get a message** when the silence lasts longer than it should: 5 minutes for a program that calls every minute, 26 hours for a daily one. Another message comes when the signals are back.
+- **A program can also say what is wrong.** Send a few words to the same address with `/fail` at the end: `curl -d "The disk is full" https://checks.example.com/ping/your-code/fail`. They come into the message, if the program does not say within 3 minutes that all is well again.
+- Until the first signal, nothing is missing and nobody gets a message. The hours when Site Checker itself did not run do not count as silence, and neither does a pause.
+- Whoever knows the address can send a signal, so keep it secret like a password. It can do nothing else.
+- The program has to reach Site Checker, so on a server take the address with your domain. The Windows app hears only the programs on the same computer.
+- Client reports are about sites and leave the programs out. With PostgreSQL there are no signals.
+
 ### Clients
 
 Open **Clients** and put the sites of a client together. A client has a name, a language, and settings of its own:
@@ -94,6 +112,7 @@ Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel 
 
 - **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, slow answers, a certificate or a domain that ends soon, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
 - **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
+- **Programs.** Bots, backups, and exports without a page, watched by their own signals. See [Programs that report by themselves](#programs-that-report-by-themselves).
 - **Clients.** The sites of each client with their state, language, and report. See [Clients](#clients).
 - **Pause for an hour.** The checks of a site stop while you work on it and go on by themselves.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
@@ -323,6 +342,10 @@ POST   /api/v1/incidents/{id}/acknowledgement
 DELETE /api/v1/incidents/{id}/acknowledgement
 GET    /api/v1/monitors/{id}/incidents
 GET    /api/v1/monitors/{id}/note
+POST   /api/v1/signals
+PUT    /api/v1/signals/{id}
+GET    /ping/{code}
+POST   /ping/{code}/fail
 GET    /api/v1/overview
 GET    /api/v1/report
 GET    /api/v1/clients

@@ -133,6 +133,7 @@ func (s *MonitorStore) Month(month string, zone *time.Location, threshold int, n
 		slices.SortFunc(site.Outages, func(a, b SiteOutage) int { return a.From.Compare(b.From) })
 		sites = append(sites, site)
 	}
+	sites = withoutSignals(sites)
 	slices.SortFunc(sites, func(a, b SiteMonth) int { return compareString(siteName(a.URL)+a.ID, siteName(b.URL)+b.ID) })
 	return sites, nil
 }

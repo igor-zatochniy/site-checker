@@ -315,7 +315,7 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 
 	startedAt := time.Now()
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(monitor.TimeoutSeconds)*time.Second)
-	result := service.checker.CheckMonitor(checkCtx, monitor)
+	result, known := service.check(checkCtx, monitor)
 	cancel()
 
 	if ctx.Err() != nil && !result.Healthy {
@@ -324,11 +324,20 @@ func handleQueueDeliveryWithBackoff(ctx context.Context, workerID int, service *
 		return nil
 	}
 
-	if service.connection.caused(ctx, result) {
-		// The site may be fine: this computer has no internet. Such a check says
-		// nothing about the site, so it leaves no trace.
-		if err := service.FailProcessing(ctx, lease, "this computer is offline"); err != nil && ctx.Err() == nil && !errors.Is(err, ErrStaleJob) && !errors.Is(err, ErrMonitorNotFound) {
-			logger.Warn("Failed to skip a check without internet", "worker", workerID, "job_id", delivery.Job.JobID, "error", err)
+	nothing := ""
+	switch {
+	case !known:
+		nothing = "no signal has come yet"
+	case monitor.Signal != nil && result.Healthy:
+		// It came to this program, which says nothing about the internet.
+	case service.connection.caused(ctx, result):
+		// The site may be fine: this computer has no internet.
+		nothing = "this computer is offline"
+	}
+	if nothing != "" {
+		// Such a check says nothing about the site, so it leaves no trace.
+		if err := service.FailProcessing(ctx, lease, nothing); err != nil && ctx.Err() == nil && !errors.Is(err, ErrStaleJob) && !errors.Is(err, ErrMonitorNotFound) {
+			logger.Warn("Failed to skip a check without a result", "worker", workerID, "job_id", delivery.Job.JobID, "error", err)
 		}
 		if err := delivery.Ack(ctx); err != nil {
 			logger.Warn("Failed to ack job", "worker", workerID, "job_id", delivery.Job.JobID, "error", err)
