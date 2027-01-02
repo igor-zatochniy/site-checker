@@ -1,0 +1,66 @@
+/* Geologica and Onest: SIL Open Font License 1.1, fonts/OFL.txt */
+@font-face { font-family: Geologica; font-weight: 100 900; font-display: swap; src: url(fonts/geologica-cyrillic.woff2) format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: Geologica; font-weight: 100 900; font-display: swap; src: url(fonts/geologica-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+2212; }
+@font-face { font-family: Onest; font-weight: 100 900; font-display: swap; src: url(fonts/onest-cyrillic.woff2) format('woff2'); unicode-range: U+0301,U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116; }
+@font-face { font-family: Onest; font-weight: 100 900; font-display: swap; src: url(fonts/onest-latin.woff2) format('woff2'); unicode-range: U+0000-00FF,U+2000-206F,U+2212; }
+
+:root { color-scheme: light; --blue: #2137e8; --blue-dark: #1626b8; --ink: #10132b; --text: #3b4060; --muted: #5a5f7d; --rule: #e4e6f3; --orange: #ff6b2c; }
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: #fff; color: var(--ink); font: 400 18px/1.55 Onest, 'Segoe UI', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+h1, h2 { font-family: Geologica, 'Segoe UI', system-ui, sans-serif; font-weight: 600; letter-spacing: -0.03em; text-wrap: balance; }
+a { color: var(--blue); text-underline-offset: 4px; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
+.wrap { width: min(1160px, 100% - 48px); margin-inline: auto; }
+
+/* The cover is blue like the panel while every site is up. The two pages of
+   the report lie on it. */
+.cover { background: var(--blue); color: #fff; overflow: hidden; }
+.cover :focus-visible { outline-color: #fff; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 24px; padding-block: 18px; font-size: 16px; }
+.top a { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; color: #fff; }
+.top .name { font-family: Geologica, 'Segoe UI', system-ui, sans-serif; font-weight: 600; text-decoration: none; }
+.top nav { display: flex; gap: 24px; }
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr); gap: 40px clamp(32px, 5vw, 72px); align-items: center; padding-block: clamp(32px, 5vw, 64px) 0; }
+.words { padding-bottom: clamp(40px, 6vw, 88px); }
+h1 { font-size: clamp(38px, 5.1vw, 66px); line-height: 1.04; }
+.words > p { margin-top: 24px; max-width: 30em; font-size: 20px; color: #e3e7ff; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; margin-top: 34px; }
+.button { display: inline-flex; align-items: center; justify-content: center; min-height: 58px; padding: 10px 28px; border-radius: 10px; background: #fff; color: var(--blue); font-weight: 600; text-decoration: none; }
+.button:hover { background: #e9ecff; }
+.actions .second { display: inline-flex; align-items: center; min-height: 44px; color: #fff; }
+.pages { position: relative; align-self: end; height: clamp(420px, 46vw, 590px); }
+.pages a { position: absolute; top: 0; width: 64%; border-radius: 6px; overflow: hidden; background: #fff; box-shadow: 0 24px 60px -16px rgba(8, 14, 74, .55); transition: transform .25s ease; }
+.pages a:first-child { left: 0; z-index: 1; }
+.pages a:last-child { left: 36%; top: 54px; }
+.pages a:hover { transform: translateY(-8px); }
+.pages img { display: block; width: 100%; height: auto; }
+
+.part { padding-block: clamp(48px, 7vw, 92px) 0; }
+h2 { font-size: clamp(28px, 3.3vw, 40px); line-height: 1.12; }
+.meanwhile { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 32px clamp(32px, 5vw, 72px); align-items: center; }
+.meanwhile ul { list-style: none; margin-top: 26px; }
+.meanwhile li { padding-block: 15px; border-top: 1px solid var(--rule); color: var(--text); text-wrap: pretty; }
+.meanwhile li strong { display: block; font-weight: 600; color: var(--ink); }
+.meanwhile img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 12px; }
+.support { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 24px 48px; margin-top: clamp(48px, 7vw, 92px); padding: clamp(28px, 4.4vw, 52px); border-radius: 18px; background: #eceefb; }
+.support p { margin-top: 12px; max-width: 34em; color: var(--text); }
+.support .button { background: var(--blue); color: #fff; }
+.support .button:hover { background: var(--blue-dark); }
+.code { padding-block: clamp(48px, 7vw, 92px) 56px; }
+.code p { margin-top: 12px; max-width: 42em; color: var(--text); }
+.code ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 14px; }
+.code li a { display: inline-flex; align-items: center; min-height: 44px; }
+
+@media (max-width: 860px) {
+  body { font-size: 17px; }
+  .wrap { width: min(1160px, 100% - 36px); }
+  .hero, .meanwhile { grid-template-columns: minmax(0, 1fr); }
+  .words { padding-bottom: 0; }
+  .words > p { font-size: 18px; }
+  .pages { height: clamp(330px, 88vw, 620px); }
+}
+@media (max-width: 480px) { .button { width: 100%; } }
+@media (prefers-reduced-motion: reduce) { .pages a { transition: none; } .pages a:hover { transform: none; } }

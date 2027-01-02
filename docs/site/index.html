@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Site Checker: місяць вашого сайту на двох сторінках</title>
+    <meta name="description" content="Щохвилинна перевірка сайту і PDF-звіт 1-го числа: що зроблено, як змінилася SEO-оцінка, коли були збої та що далі. Є приклад звіту.">
+    <link rel="canonical" href="https://igor-zatochniy.github.io/site-checker/">
+    <link rel="alternate" hreflang="uk" href="https://igor-zatochniy.github.io/site-checker/">
+    <link rel="alternate" hreflang="en" href="https://igor-zatochniy.github.io/site-checker/en/">
+    <link rel="alternate" hreflang="x-default" href="https://igor-zatochniy.github.io/site-checker/en/">
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://igor-zatochniy.github.io/site-checker/">
+    <meta property="og:locale" content="uk_UA">
+    <meta property="og:title" content="Місяць вашого сайту на двох сторінках">
+    <meta property="og:description" content="Site Checker перевіряє сайт щохвилини, а 1-го числа складає звіт: що зроблено, як змінилася SEO-оцінка, коли були збої та що далі.">
+    <meta property="og:image" content="https://igor-zatochniy.github.io/site-checker/preview-uk.jpg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
+    <link rel="stylesheet" href="page.css">
+    <script>
+      // The API docs were here before. Their old links go on working.
+      if (/^#(tag|operation|section|schema)\//.test(location.hash)) location.replace('api/' + location.hash);
+    </script>
+  </head>
+  <body>
+    <div class="cover">
+      <header class="wrap top">
+        <a class="name" href="./"><img src="icon-white.svg" width="26" height="22" alt="">Site Checker</a>
+        <nav>
+          <a href="en/" hreflang="en" lang="en">English</a>
+          <a href="https://github.com/igor-zatochniy/site-checker">GitHub</a>
+        </nav>
+      </header>
+      <main class="wrap hero" id="report">
+        <div class="words">
+          <h1>Місяць вашого сайту на двох сторінках</h1>
+          <p>Site Checker перевіряє сайт щохвилини, а 1-го числа складає звіт: що зроблено, як змінилася SEO-оцінка, коли були збої та що далі.</p>
+          <div class="actions">
+            <a class="button" href="example-report-uk.pdf">Відкрити приклад звіту</a>
+            <a class="second" href="https://igor-zatochniy.github.io/portfolio/site-support/">Замовити підтримку</a>
+          </div>
+        </div>
+        <div class="pages">
+          <a href="example-report-uk.pdf" aria-label="Перша сторінка прикладу, PDF"><img src="report-uk-1.webp" width="960" height="1357" alt="Перша сторінка звіту: SEO-оцінка зросла з 71 до 84, що зроблено, що далі, доступність 99,96%"></a>
+          <a href="example-report-uk.pdf#page=2" aria-label="Друга сторінка прикладу, PDF"><img src="report-uk-2.webp" width="960" height="1357" alt="Друга сторінка звіту: один збій на 14 хвилин, швидкість відповіді день за днем"></a>
+        </div>
+      </main>
+    </div>
+
+    <section class="wrap part meanwhile">
+      <div>
+        <h2>Поки місяць триває</h2>
+        <ul>
+          <li><strong>Пише в Telegram, коли сайт не відкривається</strong>Перед тривогою перевіряє його ще раз, зокрема з інших країн.</li>
+          <li><strong>Нагадує про сертифікат і домен</strong>Завчасно, поки їх можна спокійно продовжити.</li>
+          <li><strong>Починає з першого дня аудиту</strong>Коли аудит готовий, перший звіт уже має свою історію.</li>
+        </ul>
+      </div>
+      <img src="panel.webp" width="1280" height="1049" alt="Панель Site Checker: один сайт не відповідає, решта працює" loading="lazy">
+    </section>
+
+    <section class="wrap">
+      <div class="support">
+        <div>
+          <h2>Щомісячна підтримка сайту</h2>
+          <p>Стежу за сайтом, вношу погоджені правки й 1-го числа надсилаю такий звіт. Від 18&nbsp;000&nbsp;грн на місяць. Перший тиждень контролю безкоштовний.</p>
+        </div>
+        <a class="button" href="https://igor-zatochniy.github.io/portfolio/site-support/">Що входить</a>
+      </div>
+    </section>
+
+    <footer class="wrap code">
+      <h2>Для розробників</h2>
+      <p>Програма написана на Go, код відкритий. Працює на Windows або на власному сервері, є REST API. Магазин у прикладі звіту вигаданий.</p>
+      <ul>
+        <li><a href="https://github.com/igor-zatochniy/site-checker">GitHub</a></li>
+        <li><a href="https://github.com/igor-zatochniy/site-checker/releases/latest">Завантажити</a></li>
+        <li><a href="api/">Опис API</a></li>
+        <li><a href="https://igor-zatochniy.github.io/portfolio/">Автор: Igor Zatochniy</a></li>
+      </ul>
+    </footer>
+  </body>
+</html>

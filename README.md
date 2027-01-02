@@ -8,6 +8,8 @@ Site Checker is a website monitoring platform written in Go. It comes with a bro
 
 **What a client gets every month:** [an example in English](https://igor-zatochniy.github.io/site-checker/example-report-en.pdf) and [in Ukrainian](https://igor-zatochniy.github.io/site-checker/example-report-uk.pdf). The shop is made up, and the program drew the pages.
 
+**Would you rather have it done for you?** I check the site every minute, make the fixes that we agree on, and send this report on the 1st: [what it includes](https://igor-zatochniy.github.io/site-checker/en/) or [in Ukrainian, with the price](https://igor-zatochniy.github.io/portfolio/site-support/).
+
 ## Windows
 
 Site Checker also runs on an ordinary computer, without a server, a database, or Docker:
@@ -330,7 +332,7 @@ Back up the database and shorten or remove every reported monitor through an aud
 ## REST API
 
 - [OpenAPI YAML](api/openapi.yaml)
-- [Interactive API docs](https://igor-zatochniy.github.io/site-checker/)
+- [Interactive API docs](https://igor-zatochniy.github.io/site-checker/api/)
 
 The interactive documentation loads the explicitly pinned Redoc 2.5.0 bundle.
 

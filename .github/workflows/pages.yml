@@ -8,6 +8,8 @@ on:
       - api/openapi.yaml
       - docs/openapi.html
       - docs/example-report-*.pdf
+      - docs/site/**
+      - internal/sitechecker/panel/fonts/**
       - .github/workflows/pages.yml
       - README.md
   workflow_dispatch:
@@ -23,7 +25,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy OpenAPI docs
+    name: Deploy the project page and the API docs
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -35,11 +37,13 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
 
-      - name: Build static Redoc site
+      - name: Put the pages together
         shell: bash
         run: |
-          mkdir -p public
-          cp docs/openapi.html public/index.html
+          mkdir -p public/api public/fonts
+          cp -R docs/site/. public/
+          cp internal/sitechecker/panel/fonts/* public/fonts/
+          cp docs/openapi.html public/api/index.html
           cp api/openapi.yaml public/openapi.yaml
           cp docs/example-report-*.pdf public/
 
