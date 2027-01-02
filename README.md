@@ -88,7 +88,7 @@ Deleting a client leaves the sites and their history as they are. With PostgreSQ
 
 Open **Report**, then **Set them up**. Switch on **Send them to Telegram on the 1st**, add your logo and your name, and choose a language for each client: English, Ukrainian, Russian, or German. **Open** shows the report of the present month at any time, and **Send** sends one right away.
 
-- **What was done** comes first in the report, because the client pays for the work and not for a chart. Press **Write what was done** next to the client: the work of the month, one line for each thing, the SEO score before and now, and what comes next. The score comes from you, for example from [SEO Auditor](https://github.com/igor-zatochniy/seo-auditor). Without a text, the report begins with the numbers.
+- **What was done** comes first in the report, because the client pays for the work and not for a chart. Open **Report**, then **Open monthly reports**, and press **Write what was done** next to the client: the work of the month, one line for each thing, the SEO score before and now, and what comes next. The score comes from you, for example from [SEO Auditor](https://github.com/igor-zatochniy/seo-auditor). Without a text, the report begins with the numbers.
 - On the last day of the month, at 10:00, the bot names the clients without a text, so that you can still write it. The next month begins with the last score and with what you promised.
 - Each site has one page: uptime, checks, outages, the total downtime, the average and the longest answer, how much of the time the checks were running, every day of the month, and a list of the outages with their reasons.
 - The reports of the last 12 months stay in the panel, also for sites that you removed. A new logo or another language works for the old ones too.
@@ -99,7 +99,7 @@ Open **Report**, then **Set them up**. Switch on **Send them to Telegram on the 
 
 ### The first report, at the end of an audit
 
-A report needs history, and nobody can add it later. So add the site on the first day of an audit, and the checks run while you work. When the audit is ready, open **Report** and look for **First reports**:
+A report needs history, and nobody can add it later. So add the site on the first day of an audit, and the checks run while you work. When the audit is ready, open **Report**, then **Open monthly reports**, and look for **First reports**:
 
 1. Press **Write what was done**: what you checked and found, the score, and the next steps.
 2. Add **Your offer to go on**: what the client gets each month, and the price. It stands in a box of its own, and the next client gets the same text to begin with.

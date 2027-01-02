@@ -278,6 +278,6 @@ export function monthlyHint() {
   const { send } = state.settings.reports;
   return h('aside', { class: 'offer', 'aria-label': 'Monthly reports' },
     h('div', {}, h('strong', {}, send ? 'The monthly reports send themselves' : 'Reports that send themselves'),
-      h('p', {}, send ? 'On the 1st, a PDF for every client comes to Telegram. The reports of a year are in the archive.' : 'On the 1st of each month, a PDF for every client comes to Telegram, with your logo and in their language.')),
-    h('div', { class: 'offer-actions' }, h('a', { class: 'button', href: '/reports' }, send ? 'Open the archive' : 'Set them up')));
+      h('p', {}, send ? 'On the 1st, a PDF for every client comes to Telegram. Write what was done, and it opens the report.' : 'On the 1st of each month, a PDF for every client comes to Telegram, with your logo and in their language.')),
+    h('div', { class: 'offer-actions' }, h('a', { class: 'button', href: '/reports' }, send ? 'Open monthly reports' : 'Set them up')));
 }
