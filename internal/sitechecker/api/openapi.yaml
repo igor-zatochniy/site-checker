@@ -1069,8 +1069,9 @@ paths:
           required: true
           schema:
             type: string
-            pattern: '^(\d{4}-\d{2}|current)$'
+            pattern: '^(\d{4}-\d{2}|current|first)$'
             example: 2026-12
+          description: A month, `current` for the present one, or `first` for all days since a site came at most 31 days ago.
         - name: id
           in: path
           required: true
@@ -1118,8 +1119,9 @@ paths:
           required: true
           schema:
             type: string
-            pattern: '^(\d{4}-\d{2}|current)$'
+            pattern: '^(\d{4}-\d{2}|current|first)$'
             example: 2026-12
+          description: A month, `current` for the present one, or `first` for all days since a site came at most 31 days ago.
         - name: id
           in: path
           required: true
@@ -1143,6 +1145,102 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
         "502":
           description: Telegram did not take the report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: Settings and reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonthlyReports"
+  /api/v1/reports/{month}/{id}/work:
+    get:
+      tags: [Overview]
+      summary: What a person wrote about the work
+      operationId: getReportWork
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^(\d{4}-\d{2}|current|first)$'
+            example: 2026-12
+          description: A month, `current` for the present one, or `first` for the report since the first day.
+        - name: id
+          in: path
+          required: true
+          description: ID of a client, or of a monitor without a client.
+          schema:
+            type: string
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: There can be no report about this client or monitor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "200":
+          description: The text, empty if there is none, and what was written before it
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReportWorkStatus"
+    put:
+      tags: [Overview]
+      summary: Write what was done
+      description: The text opens the report, before the numbers. An empty one takes it away.
+      operationId: putReportWork
+      parameters:
+        - name: month
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^(\d{4}-\d{2}|current|first)$'
+            example: 2026-12
+          description: A month, `current` for the present one, or `first` for the report since the first day.
+        - name: id
+          in: path
+          required: true
+          description: ID of a client, or of a monitor without a client.
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReportWork"
+      responses:
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: There can be no report about this client or monitor
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "409":
+          description: This installation keeps its data in PostgreSQL and makes no monthly reports
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "422":
+          description: The text is too long, the report cannot show it, or a score is not a number from 0 to 100
           content:
             application/json:
               schema:
@@ -2279,7 +2377,7 @@ components:
           description: How often all monitors of the client are checked, from 30 to 86400. Without it, or with 0, each of them stays as it is.
     MonthlyReports:
       type: object
-      required: [send, language, name, signed, telegram, next_at, months]
+      required: [send, language, name, signed, telegram, next_at, months, first]
       properties:
         send:
           type: boolean
@@ -2307,7 +2405,7 @@ components:
           type: array
           items:
             type: object
-            required: [month, sites]
+            required: [month, sites, written]
             properties:
               month:
                 type: string
@@ -2318,33 +2416,98 @@ components:
               sites:
                 type: array
                 items:
-                  type: object
-                  required: [id, url, language, known, checks, failed, uptime_percent, outages]
-                  properties:
-                    id:
-                      type: string
-                    url:
-                      type: string
-                    language:
-                      type: string
-                      enum: [en, uk, ru, de]
-                    client_id:
-                      type: string
-                      description: The client that the monitor belongs to, if any. The monitors of a client share a report.
-                    known:
-                      type: boolean
-                      description: Whether the monitor still exists.
-                    checks:
-                      type: integer
-                    failed:
-                      type: integer
-                    uptime_percent:
-                      type: number
-                    outages:
-                      type: integer
-                    sent_at:
-                      type: string
-                      format: date-time
+                  $ref: "#/components/schemas/ReportSite"
+              written:
+                type: array
+                description: IDs of the clients and monitors with a text about the work.
+                items:
+                  type: string
+        first:
+          type: array
+          description: Clients and monitors that came at most 31 days ago, the newest first. Their reports have `first` instead of a month.
+          items:
+            type: object
+            required: [id, since, sites, written]
+            properties:
+              id:
+                type: string
+              since:
+                type: string
+                format: date-time
+              sites:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ReportSite"
+              written:
+                type: boolean
+                description: Whether there is a text about the work.
+    ReportSite:
+      type: object
+      required: [id, url, language, known, checks, failed, uptime_percent, outages]
+      properties:
+        id:
+          type: string
+        url:
+          type: string
+        language:
+          type: string
+          enum: [en, uk, ru, de]
+        client_id:
+          type: string
+          description: The client that the monitor belongs to, if any. The monitors of a client share a report.
+        known:
+          type: boolean
+          description: Whether the monitor still exists.
+        checks:
+          type: integer
+        failed:
+          type: integer
+        uptime_percent:
+          type: number
+        outages:
+          type: integer
+        sent_at:
+          type: string
+          format: date-time
+    ReportWork:
+      type: object
+      properties:
+        done:
+          type: string
+          maxLength: 2000
+          description: What was done. Each line is an item of a list.
+        next:
+          type: string
+          maxLength: 1000
+          description: What comes next, in the same way.
+        score_before:
+          description: The score of the site before the work. Only together with `score_after`.
+          anyOf:
+            - type: integer
+              minimum: 0
+              maximum: 100
+            - type: "null"
+        score_after:
+          anyOf:
+            - type: integer
+              minimum: 0
+              maximum: 100
+            - type: "null"
+        offer:
+          type: string
+          maxLength: 600
+          description: How the work could go on. It stands in a box of its own.
+    ReportWorkStatus:
+      allOf:
+        - $ref: "#/components/schemas/ReportWork"
+        - type: object
+          required: [before, usual_offer]
+          properties:
+            before:
+              $ref: "#/components/schemas/ReportWork"
+            usual_offer:
+              type: string
+              description: The offer that any client got last.
     CopyAbout:
       type: object
       required: [format, created_at, program, sites]

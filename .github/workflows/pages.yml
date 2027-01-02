@@ -7,6 +7,7 @@ on:
     paths:
       - api/openapi.yaml
       - docs/openapi.html
+      - docs/example-report-*.pdf
       - .github/workflows/pages.yml
       - README.md
   workflow_dispatch:
@@ -40,6 +41,7 @@ jobs:
           mkdir -p public
           cp docs/openapi.html public/index.html
           cp api/openapi.yaml public/openapi.yaml
+          cp docs/example-report-*.pdf public/
 
       - name: Package Pages artifact
         shell: bash

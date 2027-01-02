@@ -113,6 +113,8 @@ export const api = {
   putReportLogo: (file) => request('PUT', '/reports/logo', file, 60_000),
   removeReportLogo: () => request('DELETE', '/reports/logo'),
   sendReport: (month, id) => request('POST', `/reports/${segment(month)}/${segment(id)}/send`, undefined, 60_000),
+  work: (month, id) => request('GET', `/reports/${segment(month)}/${segment(id)}/work`),
+  saveWork: (month, id, input) => request('PUT', `/reports/${segment(month)}/${segment(id)}/work`, input),
   report({ from, to, buckets, ids = [] }) {
     const query = new URLSearchParams({ from: from.toISOString(), to: to.toISOString(), buckets });
     for (const id of ids) query.append('monitor_id', id);

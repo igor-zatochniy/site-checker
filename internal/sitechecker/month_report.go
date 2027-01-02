@@ -18,6 +18,9 @@ const (
 	usualCheckGap    = time.Hour
 	// The report shows no more outages than fit on its page.
 	reportedOutages = 10
+	// The history of the checks goes back no further. After that the monthly
+	// reports tell the story.
+	longestFirstPeriod = (journalDays - 1) * 24 * time.Hour
 )
 
 // SiteMonth is everything that a monthly report says about one site. It stays
@@ -26,6 +29,9 @@ type SiteMonth struct {
 	ID       string `json:"id"`
 	URL      string `json:"url"`
 	Language string `json:"language,omitempty"`
+	// FirstDay is the midnight when Days begin. Without it they begin on the
+	// first of the month.
+	FirstDay time.Time `json:"first_day,omitzero"`
 	// ClientID is the client that the site had when the month was over. It counts
 	// for a site that is no longer on the list.
 	ClientID string `json:"client_id,omitempty"`
@@ -66,6 +72,14 @@ type SiteOutage struct {
 
 func (o SiteOutage) span() time.Duration { return o.To.Sub(o.From) }
 
+func (m SiteMonth) firstDay(zone *time.Location) time.Time {
+	if !m.FirstDay.IsZero() {
+		return m.FirstDay.In(zone)
+	}
+	from := m.From.In(zone)
+	return time.Date(from.Year(), from.Month(), 1, 0, 0, 0, 0, zone)
+}
+
 func (m SiteMonth) stats() PeriodStats {
 	return newPeriodStats(m.Checks, m.Failed, m.AverageMS)
 }
@@ -95,6 +109,50 @@ func (s *MonitorStore) Month(month string, zone *time.Location, threshold int, n
 	if err != nil {
 		return nil, err
 	}
+	return s.period(from, to, nil, threshold, now), nil
+}
+
+// FirstDays counts the same from the first day with some sites until now. They
+// must have come at most longestFirstPeriod ago, or there is nothing.
+func (s *MonitorStore) FirstDays(ids []string, zone *time.Location, threshold int, now time.Time) []SiteMonth {
+	began := now
+	for _, id := range ids {
+		if monitor, err := s.Get(id); err == nil && monitor.Signal == nil && monitor.CreatedAt.Before(began) {
+			began = monitor.CreatedAt
+		}
+	}
+	if !began.Before(now) || now.Sub(began) > longestFirstPeriod {
+		return []SiteMonth{}
+	}
+	began, now = began.In(zone), now.In(zone)
+	from := time.Date(began.Year(), began.Month(), began.Day(), 0, 0, 0, 0, zone)
+	to := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, zone)
+	sites := s.period(from, to, ids, threshold, now)
+	for index := range sites {
+		sites[index].FirstDay = from
+	}
+	return sites
+}
+
+// ids names the sites in the order of a list. Programs that send signals are
+// not among them.
+func (s *MonitorStore) ids() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := []string{}
+	for id, monitor := range s.byID {
+		if monitor.Signal == nil {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int { return compareString(siteName(s.byID[a].URL)+a, siteName(s.byID[b].URL)+b) })
+	return ids
+}
+
+// period counts whole days from one midnight to another. It looks at the named
+// sites, or at all of them.
+func (s *MonitorStore) period(from, to time.Time, ids []string, threshold int, now time.Time) []SiteMonth {
+	zone := from.Location()
 	// Days of 23 and 25 hours begin at midnight too.
 	var days []time.Time
 	for day := from; day.Before(to); day = time.Date(day.Year(), day.Month(), day.Day()+1, 0, 0, 0, 0, zone) {
@@ -107,6 +165,9 @@ func (s *MonitorStore) Month(month string, zone *time.Location, threshold int, n
 	defer s.mu.RUnlock()
 	sites := []SiteMonth{}
 	for id, monitor := range s.byID {
+		if ids != nil && !slices.Contains(ids, id) {
+			continue
+		}
 		site := SiteMonth{
 			ID: id, URL: monitor.URL, Language: monitor.ClientLanguage, From: from, To: to,
 			IntervalSeconds: monitor.IntervalSeconds, Days: make([]MonthDay, len(days)), Outages: []SiteOutage{},
@@ -135,7 +196,7 @@ func (s *MonitorStore) Month(month string, zone *time.Location, threshold int, n
 	}
 	sites = withoutSignals(sites)
 	slices.SortFunc(sites, func(a, b SiteMonth) int { return compareString(siteName(a.URL)+a.ID, siteName(b.URL)+b.ID) })
-	return sites, nil
+	return sites
 }
 
 // count goes through the checks from the oldest to the newest. It returns

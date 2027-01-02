@@ -669,13 +669,23 @@ func TestReportsAPI(t *testing.T) {
 		{http.MethodGet, "/reports/" + name + "/nobody", "", http.StatusNotFound, "no_report"},
 		{http.MethodPost, "/reports/" + name + "/nobody/send", "", http.StatusNotFound, "no_report"},
 		{http.MethodPost, "/reports/" + name + "/" + site.ID + "/send", "", http.StatusOK, `"months"`},
+		{http.MethodGet, "/reports/current/" + site.ID + "/work", "", http.StatusOK, `{"done":"","next":"","score_before":null,"score_after":null,"offer":"","before":{`},
+		{http.MethodPut, "/reports/current/" + site.ID + "/work", `{"done":"Work","score_before":71,"score_after":84}`, http.StatusOK, `"written":["` + site.ID + `"]`},
+		{http.MethodGet, "/reports/" + name + "/" + site.ID + "/work", "", http.StatusOK, `"done":"Work","next":"","score_before":71,"score_after":84`},
+		{http.MethodPut, "/reports/current/" + site.ID + "/work", `{"done":"☕"}`, http.StatusUnprocessableEntity, "invalid_work"},
+		{http.MethodPut, "/reports/current/" + site.ID + "/work", `{"done":5}`, http.StatusBadRequest, "invalid_json"},
+		{http.MethodPut, "/reports/current/nobody/work", `{"done":"x"}`, http.StatusNotFound, "no_report"},
+		{http.MethodGet, "/reports/first/nobody/work", "", http.StatusNotFound, "no_report"},
+		{http.MethodPut, "/reports/first/" + site.ID + "/work", `{"offer":"More work"}`, http.StatusOK, `"written":true`},
+		{http.MethodGet, "/reports/first/" + site.ID, "", http.StatusOK, "%PDF"},
+		{http.MethodPost, "/reports/first/" + site.ID + "/send", "", http.StatusOK, `"first":[{`},
 	} {
 		status, _, body := request(step.method, step.path, []byte(step.body))
 		if status != step.status || !bytes.Contains(body, []byte(step.want)) {
 			t.Fatalf("%s %s: status = %d, body = %.300s", step.method, step.path, status, body)
 		}
 	}
-	if len(test.posts) != 1 || !strings.HasPrefix(test.posts[0].file, "1.1.1.1-") {
+	if len(test.posts) != 2 || !strings.HasPrefix(test.posts[0].file, "1.1.1.1-") || !strings.HasSuffix(test.posts[1].file, time.Now().In(test.zone).Format(time.DateOnly)+".pdf") {
 		t.Fatalf("sent = %v", test.sent())
 	}
 
@@ -700,7 +710,7 @@ func TestReportsAPI(t *testing.T) {
 	// Without the password there are no reports.
 	locked, handler := newPanelTestServer(t, "key")
 	handler.SetReports(reports)
-	for _, path := range []string{"/api/v1/reports", "/api/v1/reports/logo", "/api/v1/reports/" + name + "/" + site.ID} {
+	for _, path := range []string{"/api/v1/reports", "/api/v1/reports/logo", "/api/v1/reports/" + name + "/" + site.ID, "/api/v1/reports/first/" + site.ID + "/work"} {
 		if resp := panelRequest(t, locked, http.MethodGet, path, "", nil); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("%s: status = %d", path, resp.StatusCode)
 		}
@@ -725,6 +735,9 @@ func TestReportsMoveWithTheData(t *testing.T) {
 		t.Fatal(err)
 	}
 	home.reports.look(t.Context(), next.Add(time.Hour))
+	if err := home.reports.SetWork("2026-11", site.ID, WorkNote{Done: "Work"}, next.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	file := home.copy(t)
 
 	for name, desktop := range map[string]bool{"a new server": false, "a computer at home": true} {
@@ -735,6 +748,9 @@ func TestReportsMoveWithTheData(t *testing.T) {
 		status, err := heir.reports.Status(next.Add(2 * time.Hour))
 		if err != nil || len(status.Months) != 1 || status.Months[0].Sites[0].ID != site.ID || status.Name != "Kvitka" || status.Language != "de" || status.Logo == "" {
 			t.Fatalf("%s: status = %+v, error = %v", name, status, err)
+		}
+		if report, err := heir.reports.Report("2026-11", site.ID, "en", next); err != nil || !strings.Contains(report.Caption, "• Work") {
+			t.Fatalf("%s: caption = %q, error = %v", name, report.Caption, err)
 		}
 		// Two programs must not send the same reports.
 		if status.Send == desktop {

@@ -47,6 +47,8 @@ type reportSheet struct {
 	zone     *time.Location
 	report   clientReport
 	y        float64
+	// calm keeps the color of an outage for the page that explains it.
+	calm bool
 }
 
 func (s *reportSheet) head(look ReportLook, month string) {
@@ -89,13 +91,18 @@ func (s *reportSheet) site(site SiteMonth) {
 	s.y += 34
 }
 
-func (s *reportSheet) say(headline, story string) {
+func (s *reportSheet) headline(headline string) {
 	fonts := reportFonts()
 	for _, line := range fonts.title.wrap(headline, 28, reportWidth) {
 		s.text(fonts.title, 28, reportInk, reportMargin, s.y, line)
 		s.y += 33
 	}
 	s.y -= 9
+}
+
+func (s *reportSheet) say(headline, story string) {
+	fonts := reportFonts()
+	s.headline(headline)
 	for _, line := range fonts.text.wrap(story, 12, reportWidth) {
 		s.text(fonts.text, 12, reportText, reportMargin, s.y, line)
 		s.y += 17
@@ -114,7 +121,7 @@ func (s *reportSheet) cards(uptime PeriodStats, site SiteMonth) {
 		s.text(fonts.text, 11, reportInk, x+16, s.y+58, fonts.text.fit(label, 11, width-32))
 	}
 	first, second := reportBlueSoft, reportBlueSoft
-	if len(site.Outages) > 0 {
+	if len(site.Outages) > 0 && !s.calm {
 		first = reportOrange
 	}
 	label := s.words.uptime
@@ -188,9 +195,14 @@ func (s *reportSheet) days(site SiteMonth) {
 		}
 		return max(0.11, day.AverageMS/peak*0.7)
 	})
+	step := barStep(site, reportWidth, gap)
 	for index := 0; index < len(site.Days); index += 7 {
-		x := reportMargin + float64(index)*(reportWidth+gap)/float64(len(site.Days))
-		s.text(fonts.text, 9, reportMuted, x, s.y+height+13, strconv.Itoa(index+1))
+		day := site.firstDay(s.zone).AddDate(0, 0, index)
+		label := strconv.Itoa(day.Day())
+		if !site.FirstDay.IsZero() {
+			label = s.language.momentOf(day, day, s.zone).day
+		}
+		s.text(fonts.text, 9, reportMuted, reportMargin+float64(index)*step, s.y+height+13, label)
 	}
 	s.y += height + 29
 	var notes []string
@@ -204,15 +216,19 @@ func (s *reportSheet) days(site SiteMonth) {
 	s.y += 32
 }
 
+// barStep is the way from one bar to the next. A few days do not fill the page
+// with wide blocks.
+func barStep(site SiteMonth, width, gap float64) float64 {
+	return min(24, (width+gap)/float64(max(1, len(site.Days))))
+}
+
 // bars draws the days of a site side by side. The function says how much of the
 // height an ordinary day takes.
 func (s *reportSheet) bars(site SiteMonth, x, width, height, gap float64, part func(day MonthDay) float64) {
-	month := site.From.In(s.zone)
-	step := (width + gap) / float64(max(1, len(site.Days)))
+	first, step := site.firstDay(s.zone), barStep(site, width, gap)
 	for index, day := range site.Days {
 		left := x + float64(index)*step
-		start := time.Date(month.Year(), month.Month(), index+1, 0, 0, 0, 0, s.zone)
-		end := time.Date(month.Year(), month.Month(), index+2, 0, 0, 0, 0, s.zone)
+		start, end := first.AddDate(0, 0, index), first.AddDate(0, 0, index+1)
 		down := slices.ContainsFunc(site.Outages, func(outage SiteOutage) bool {
 			return outage.From.Before(end) && outage.To.After(start)
 		})

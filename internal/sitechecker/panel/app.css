@@ -584,10 +584,15 @@ body:has(.bulk) #toasts { bottom: 96px; }
 .month-part .hint { margin: 6px 0 10px; }
 .month-part > summary { font: 600 20px/1.2 Geologica, 'Segoe UI', system-ui, sans-serif; }
 details.month-part + details.month-part { margin-top: 8px; }
+.scores { display: grid; grid-template-columns: repeat(2, minmax(0, 120px)); gap: 14px; }
+.scores label { font-weight: 400; }
+.promised { display: grid; gap: 6px; justify-items: start; padding: 16px 18px; border-radius: 8px; background: var(--blue-soft); }
+.promised p { white-space: pre-line; }
 .monthly .m-site { width: 34%; overflow-wrap: anywhere; }
 .m-sites { display: block; font-size: 15px; font-weight: 400; color: var(--muted); }
 .monthly .m-act { text-align: right; white-space: nowrap; }
-.monthly .m-act a { display: inline-flex; align-items: center; margin-right: 4px; text-decoration: none; }
+.monthly .m-act a { display: inline-flex; align-items: center; text-decoration: none; }
+.monthly .m-act > * + * { margin-left: 6px; }
 .monthly .m-act .icon { vertical-align: -4px; }
 select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--field); border-radius: 8px; background: var(--raised); color: inherit; font: inherit; }
 .picker { border: 1.5px solid var(--field); border-radius: 8px; background: var(--raised); }
@@ -698,6 +703,8 @@ select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--field); bo
   .monthly tbody tr > * { width: auto; padding: 0; border: 0; }
   .monthly .m-site { width: auto; }
   .monthly .m-language { text-align: right; }
+  .monthly .m-uptime, .monthly .m-act { grid-column: 1 / -1; }
+  .monthly .m-act { text-align: left; }
 
   .login { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .login-story { padding-top: 16px; }

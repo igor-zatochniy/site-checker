@@ -98,6 +98,9 @@ type botLanguage struct {
 	reportsOf                                                           string // month
 	oneReport                                                           string
 	manyReports                                                         func(count int) string
+	workTomorrow                                                        string // month
+	workMissing                                                         string // names
+	writeWork                                                           string
 	copyMissing                                                         string // reason
 
 	// Settings
@@ -233,6 +236,7 @@ var botLanguages = []*botLanguage{{
 	manyReports: func(count int) string {
 		return fmt.Sprintf("Here are %d reports. Forward each file to its client.", count)
 	},
+	workTomorrow: "✍️ <b>Tomorrow the reports for %s go out</b>", workMissing: "There is no word yet about what was done: %s.\nWithout it the client reads only how the site ran.", writeWork: "Write it now",
 	copyMissing: "The checks go on, but today's copy of the data was not saved: %s",
 
 	settingsTitle: "<b>Settings of the bot</b>", languageLine: "Language: English", morningLine: "Morning message: every day at %s, without a sound", morningOff: "Morning message: off",
@@ -384,6 +388,7 @@ var botLanguages = []*botLanguage{{
 	manyReports: func(count int) string {
 		return fmt.Sprintf("Ось %d %s. Перешліть кожен файл своєму клієнту.", count, slavicPlural("звіт", "звіти", "звітів")(count))
 	},
+	workTomorrow: "✍️ <b>Завтра підуть звіти, %s</b>", workMissing: "Ще не написано, що зроблено: %s.\nБез цього клієнт прочитає лише про роботу сайту.", writeWork: "Написати",
 	copyMissing: "Перевірки тривають, але сьогоднішня копія даних не збереглася: %s",
 
 	settingsTitle: "<b>Налаштування бота</b>", languageLine: "Мова: українська", morningLine: "Ранкове зведення: щодня о %s, без звуку", morningOff: "Ранкове зведення: вимкнено",

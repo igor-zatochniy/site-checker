@@ -408,13 +408,11 @@ func TestReportOfManySites(t *testing.T) {
 		if text := textOfPDF(t, file); strings.Count(text, language.report().columns[2]+"\n") < 3 {
 			t.Errorf("%s: the list is on one page", language.Code)
 		}
-		if caption := language.caption(report, month(zone)); len([]rune(caption)) > 1024 || !strings.HasSuffix(caption, "…") {
+		if caption := language.caption(report, zone); len([]rune(caption)) > 1024 || !strings.HasSuffix(caption, "…") {
 			t.Errorf("%s: caption = %q", language.Code, caption)
 		}
 	}
 }
-
-func month(zone *time.Location) time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, zone) }
 
 func TestClientsMoveWithTheData(t *testing.T) {
 	home := openTestInstallation(t, t.TempDir(), false)

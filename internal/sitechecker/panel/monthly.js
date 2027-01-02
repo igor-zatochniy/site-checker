@@ -6,6 +6,7 @@ import { icons, say, shell } from './parts.js';
 import { openAlerts, remedy } from './alerts.js';
 import { LANGUAGE_NAMES, LANGUAGES } from './languages.js';
 import { clients } from './clients.js';
+import { openWork, reportAddress } from './work.js';
 
 // Reports that send themselves: one PDF for each client on the first of a month.
 // A site that belongs to nobody has a PDF of its own.
@@ -109,6 +110,15 @@ async function sendNow(month, report) {
   changed();
 }
 
+// The text belongs to the report, so the same list shows that it is there.
+export function write(month, title, report) {
+  openWork({ month, title, id: report.id, name: report.name, language: report.language }, (data) => {
+    monthly.version++;
+    take(data);
+    changed();
+  });
+}
+
 // The language of one site counts for all sites of its client.
 async function speak(report, code) {
   try {
@@ -197,26 +207,39 @@ function uptimeOf(sites) {
   return `${format.percent({ checks_total: sum('checks'), failed_checks: sum('failed'), uptime_percent: sum('uptime_percent') / sites.length })}${outages ? `, ${format.plural(outages, 'outage')}` : ''}`;
 }
 
-function reportRow(data, month, report, current) {
-  const { client, name, sites } = report;
+function reportRow(data, { month, title, current, written }, report) {
+  const { client, name, sites, since } = report;
   const busy = monthly.sending.has(`${month}/${report.id}`);
   const sentAt = isSent(report) ? lastSent(sites) : null;
   const names = sites.map((site) => format.siteName(site.url));
   return h('tr', { key: report.id },
     h('th', { scope: 'row', class: 'm-site' }, name,
       client && (sites.length > 1 || names[0].replace(/^www\./, '') !== name) ? h('span', { class: 'm-sites' }, names.join(', ')) : null,
-      data.send && client && !client.send ? h('span', { class: 'm-sites' }, 'Does not go out on the 1st') : null),
+      since ? h('span', { class: 'm-sites' }, `Since ${format.day(since)}`)
+        : data.send && client && !client.send ? h('span', { class: 'm-sites' }, 'Does not go out on the 1st') : null),
     h('td', { class: 'm-language' }, current && sites.some((site) => site.known) ? languagePicker(report) : LANGUAGES.find(({ code }) => code === report.language)?.name),
     h('td', { class: 'm-uptime' }, uptimeOf(sites)),
     h('td', { class: 'm-act' },
-      h('a', { class: 'text-button', href: `/api/v1/reports/${month}/${encodeURIComponent(report.id)}`, target: '_blank', rel: 'noopener', 'aria-label': `Open the PDF of ${name}` }, 'Open'),
+      h('button', { type: 'button', class: 'text-button', 'aria-label': `${written.includes(report.id) ? 'Change what was done' : 'Write what was done'} for ${name}`, onClick: () => write(month, title, report) },
+        written.includes(report.id) ? [icons.done(), ' What was done'] : 'Write what was done'),
+      h('a', { class: 'text-button', href: reportAddress(month, report.id), target: '_blank', rel: 'noopener', 'aria-label': `Open the PDF of ${name}` }, 'Open'),
       data.telegram ? h('button', { type: 'button', class: 'text-button', disabled: busy, 'aria-label': `Send the report of ${name} to Telegram`, title: sentAt ? `Sent ${format.when(sentAt)}` : null, onClick: () => sendNow(month, report) },
         busy ? 'Sending' : sentAt ? [icons.done(), ' Send again'] : 'Send') : null));
 }
 
-const table = (data, { month, sites, current }) => h('table', { class: 'plain monthly' },
+const table = (data, period, reports = reportsOf(period.sites).sort((a, b) => a.name.localeCompare(b.name))) => h('table', { class: 'plain monthly' },
   h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, clients().length ? 'Client or site' : 'Site'), h('th', { scope: 'col' }, 'Language'), h('th', { scope: 'col' }, 'Uptime'), h('th', { scope: 'col' }, h('span', { class: 'visually-hidden' }, 'Report')))),
-  h('tbody', {}, reportsOf(sites).sort((a, b) => a.name.localeCompare(b.name)).map((report) => reportRow(data, month, report, current))));
+  h('tbody', {}, reports.map((report) => reportRow(data, period, report))));
+
+// For the end of an audit: everything since the day when the site came.
+function firstReports(data) {
+  if (!data.first.length) return null;
+  const reports = data.first.map(({ sites, since }) => ({ ...reportsOf(sites)[0], since: format.time(since) }));
+  const period = { month: 'first', title: 'The first report', current: true, written: data.first.filter(({ written }) => written).map(({ id }) => id) };
+  return h('section', { class: 'month-part' }, h('h2', {}, 'First reports'),
+    h('p', { class: 'hint' }, 'Add the site on the first day of an audit. When the audit is ready, the client gets this report too: everything since that day, with your offer to go on. A site stays here for 31 days.'),
+    table(data, period, reports));
+}
 
 function sentNote(data, { sites }) {
   const reports = reportsOf(sites);
@@ -228,13 +251,15 @@ function sentNote(data, { sites }) {
 
 function archive(data) {
   const [present, ...rest] = data.months[0]?.current ? data.months : [null, ...data.months];
-  const [last, ...older] = rest;
+  const [last, ...older] = rest.map((month) => month && { ...month, title: monthName(month.month) });
   return h('div', {},
     present ? h('section', { class: 'month-part' }, h('h2', {}, `${monthName(present.month)} so far`),
-      h('p', { class: 'hint' }, `This is how the reports look today. The finished ones are ready on ${format.day(monthDate(present.month, 1))}.`), table(data, present)) : null,
+      h('p', { class: 'hint' }, `This is how the reports look today. The finished ones are ready on ${format.day(monthDate(present.month, 1))}. Write what was done before that, and the client sees what the money is for.`),
+      table(data, { ...present, title: monthName(present.month) })) : null,
+    firstReports(data),
     last ? h('section', { class: 'month-part' }, h('h2', {}, monthName(last.month)), h('p', { class: 'hint' }, sentNote(data, last)), table(data, last)) : null,
     older.map((month) => h('details', { class: 'month-part', key: month.month }, h('summary', {}, monthName(month.month)), h('p', { class: 'hint' }, sentNote(data, month)), table(data, month))),
-    h('p', { class: 'hint month-part' }, clients().length ? null : ['A client has several sites? ', h('a', { href: '/clients' }, 'Put them together'), ', and they get one report. '], 'The reports of a year stay here. For a week, or with your own words, ', h('a', { href: '/report' }, 'make a report by hand'), '.'));
+    h('p', { class: 'hint month-part' }, clients().length ? null : ['A client has several sites? ', h('a', { href: '/clients' }, 'Put them together'), ', and they get one report. '], 'The reports of a year stay here. For a week, or to change every word, ', h('a', { href: '/report' }, 'make a report by hand'), '.'));
 }
 
 export function monthlyView() {

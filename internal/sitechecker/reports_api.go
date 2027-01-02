@@ -37,6 +37,8 @@ func (h *APIHandler) registerReports(mux *http.ServeMux) {
 		"DELETE /api/v1/reports/logo":            h.deleteReportLogo,
 		"GET /api/v1/reports/{month}/{id}":       h.getMonthlyReport,
 		"POST /api/v1/reports/{month}/{id}/send": h.sendMonthlyReport,
+		"GET /api/v1/reports/{month}/{id}/work":  h.getReportWork,
+		"PUT /api/v1/reports/{month}/{id}/work":  h.putReportWork,
 	} {
 		mux.HandleFunc(route, h.requireAPIKey(h.reportsSupported(handler)))
 	}
@@ -179,6 +181,35 @@ func (h *APIHandler) sendMonthlyReport(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.logger.Warn("The report did not arrive in Telegram", "error", err)
 		writeAPIError(w, http.StatusBadGateway, "report_not_sent", err.Error())
+	default:
+		h.listReports(w, r)
+	}
+}
+
+func (h *APIHandler) getReportWork(w http.ResponseWriter, r *http.Request) {
+	work, err := h.reports.Work(r.PathValue("month"), r.PathValue("id"), time.Now())
+	if err != nil {
+		writeAPIError(w, http.StatusNotFound, "no_report", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, work)
+}
+
+func (h *APIHandler) putReportWork(w http.ResponseWriter, r *http.Request) {
+	var note WorkNote
+	if err := decodeJSON(r, &note); err != nil {
+		h.writeRequestError(w, r, http.StatusBadRequest, "invalid_json", "request body must be valid JSON", err)
+		return
+	}
+	var undrawable *errUndrawable
+	switch err := h.reports.SetWork(r.PathValue("month"), r.PathValue("id"), note, time.Now()); {
+	case errors.Is(err, errNoReport):
+		writeAPIError(w, http.StatusNotFound, "no_report", err.Error())
+	case errors.Is(err, errWorkTooLong), errors.Is(err, errWorkScore), errors.As(err, &undrawable):
+		writeAPIError(w, http.StatusUnprocessableEntity, "invalid_work", err.Error())
+	case err != nil:
+		h.logger.Error("Failed to save what was done", "error", err)
+		writeAPIError(w, http.StatusInternalServerError, "work_not_saved", errWorkNotSaved.Error())
 	default:
 		h.listReports(w, r)
 	}

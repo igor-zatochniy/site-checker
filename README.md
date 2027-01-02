@@ -6,6 +6,8 @@ Site Checker is a website monitoring platform written in Go. It comes with a bro
 
 ![The panel: one site is down, the rest are up](docs/panel.png)
 
+**What a client gets every month:** [an example in English](https://igor-zatochniy.github.io/site-checker/example-report-en.pdf) and [in Ukrainian](https://igor-zatochniy.github.io/site-checker/example-report-uk.pdf). The shop is made up, and the program drew the pages.
+
 ## Windows
 
 Site Checker also runs on an ordinary computer, without a server, a database, or Docker:
@@ -86,12 +88,24 @@ Deleting a client leaves the sites and their history as they are. With PostgreSQ
 
 Open **Report**, then **Set them up**. Switch on **Send them to Telegram on the 1st**, add your logo and your name, and choose a language for each client: English, Ukrainian, Russian, or German. **Open** shows the report of the present month at any time, and **Send** sends one right away.
 
+- **What was done** comes first in the report, because the client pays for the work and not for a chart. Press **Write what was done** next to the client: the work of the month, one line for each thing, the SEO score before and now, and what comes next. The score comes from you, for example from [SEO Auditor](https://github.com/igor-zatochniy/seo-auditor). Without a text, the report begins with the numbers.
+- On the last day of the month, at 10:00, the bot names the clients without a text, so that you can still write it. The next month begins with the last score and with what you promised.
 - Each site has one page: uptime, checks, outages, the total downtime, the average and the longest answer, how much of the time the checks were running, every day of the month, and a list of the outages with their reasons.
 - The reports of the last 12 months stay in the panel, also for sites that you removed. A new logo or another language works for the old ones too.
 - Without the switch nothing goes out, and the reports only wait in the panel. If Telegram does not answer on the first, Site Checker tries again every 15 minutes until the 10th.
 - Days and hours follow the time zone of the computer. On a server in another zone, add `TZ=Europe/Kyiv` to the settings.
 - The Windows app makes the same reports when it runs. If a server sends them already, leave the switch off there.
 - With PostgreSQL there are no monthly reports, only those that you make by hand.
+
+### The first report, at the end of an audit
+
+A report needs history, and nobody can add it later. So add the site on the first day of an audit, and the checks run while you work. When the audit is ready, open **Report** and look for **First reports**:
+
+1. Press **Write what was done**: what you checked and found, the score, and the next steps.
+2. Add **Your offer to go on**: what the client gets each month, and the price. It stands in a box of its own, and the next client gets the same text to begin with.
+3. Send the PDF together with the audit. It covers every day since the site came, also across the end of a month.
+
+A site stays in this list for 31 days, as long as the history of its checks. After that the monthly reports go on.
 
 ### Copies of your data
 
@@ -117,7 +131,8 @@ Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel 
 - **Pause for an hour.** The checks of a site stop while you work on it and go on by themselves.
 - **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
 - **Report.** A client report for a week or a month in the language of the client, with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
-- **Monthly reports.** On the first of each month at 9:00, a PDF for every client comes to Telegram, and you forward it. See [Monthly reports](#monthly-reports).
+- **Monthly reports.** On the first of each month at 9:00, a PDF for every client comes to Telegram, and you forward it. It begins with what you did. See [Monthly reports](#monthly-reports).
+- **First reports.** Everything since the first day of an audit, with your offer to go on. See [The first report](#the-first-report-at-the-end-of-an-audit).
 
 Press **Ctrl K** to find any site or action by a few letters. The panel follows the light or dark setting of your computer.
 
@@ -359,6 +374,8 @@ PUT    /api/v1/reports/logo
 DELETE /api/v1/reports/logo
 GET    /api/v1/reports/{month}/{id}
 POST   /api/v1/reports/{month}/{id}/send
+GET    /api/v1/reports/{month}/{id}/work
+PUT    /api/v1/reports/{month}/{id}/work
 POST   /api/v1/data/export
 POST   /api/v1/data/import
 ```

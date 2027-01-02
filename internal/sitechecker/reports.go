@@ -27,7 +27,9 @@ import (
 const (
 	reportsFolder = "reports"
 	// presentMonth names the month that is not over yet in an address.
-	presentMonth  = "current"
+	presentMonth = "current"
+	// firstPeriod names the days since the first check, also across two months.
+	firstPeriod   = "first"
 	reportsFormat = 1
 	keptReports   = 12 // months
 
@@ -40,6 +42,8 @@ const (
 	// Nobody waits for the reports of the last month in the middle of the next.
 	reportsLastDay = 10
 	reportsRetry   = 15 * time.Minute
+	// The reminder comes the day before, when people work.
+	remindingHour = 10
 	// Telegram takes 20 messages a minute in a group.
 	reportsPause = 3100 * time.Millisecond
 
@@ -91,6 +95,7 @@ type reportedMonth struct {
 type Reports struct {
 	dir          string
 	settingsPath string
+	workPath     string
 	repo         *FileMonitorRepository
 	clients      *Clients
 	policy       func() AlertPolicy
@@ -105,13 +110,17 @@ type Reports struct {
 	settings storedReports
 	logo     image.Image
 	months   map[string]*reportedMonth
-	trouble  string
-	retryAt  time.Time
+	work     workFile
+	// workDamaged keeps the program from writing over a file that it cannot read.
+	workDamaged bool
+
+	trouble string
+	retryAt time.Time
 }
 
 func NewReports(dataDir string, repo *FileMonitorRepository, clients *Clients, policy func() AlertPolicy, telegram func() *TelegramSender, logger *slog.Logger) *Reports {
 	reports := &Reports{
-		dir: filepath.Join(dataDir, reportsFolder), settingsPath: filepath.Join(dataDir, settingsFileName),
+		dir: filepath.Join(dataDir, reportsFolder), settingsPath: filepath.Join(dataDir, settingsFileName), workPath: filepath.Join(dataDir, workFileName),
 		repo: repo, clients: clients, policy: policy, telegram: telegram, zone: time.Local, pause: reportsPause, logger: logger, changed: make(chan struct{}, 1),
 	}
 	reports.reload()
@@ -124,6 +133,7 @@ func (r *Reports) reload() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.months, r.trouble, r.retryAt = r.readMonths(), "", time.Time{}
+	r.readWork()
 	settings, err := readSettings(r.settingsPath)
 	if err != nil {
 		r.logger.Error("The settings of the reports cannot be read", "error", err)
@@ -202,6 +212,7 @@ func (r *Reports) Run(ctx context.Context) {
 
 func (r *Reports) look(ctx context.Context, now time.Time) {
 	now = now.In(r.zone)
+	r.remind(ctx, now)
 	first := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, r.zone)
 	month := first.AddDate(0, -1, 0).Format(monthLayout)
 	if now.Sub(first) < monthSettles || !r.keep(month, first, now) {
@@ -279,7 +290,51 @@ func (r *Reports) keep(month string, first, now time.Time) bool {
 		}
 		delete(r.months, name)
 	}
+	r.forgetWorkLocked(oldest, now)
 	return true
+}
+
+// remind asks for the texts on the last day of the month, while there is time to
+// write them. It is about clients only: the other sites belong to the person who
+// reads the message.
+func (r *Reports) remind(ctx context.Context, now time.Time) {
+	month := now.Format(monthLayout)
+	r.mu.Lock()
+	due := r.settings.Send && now.Hour() >= remindingHour && now.AddDate(0, 0, 1).Day() == 1 && r.work.Reminded != month && !r.workDamaged && !now.Before(r.retryAt)
+	r.mu.Unlock()
+	if !due {
+		return
+	}
+	sender := r.telegram()
+	sites, err := r.sitesOf(month, now)
+	if sender == nil || err != nil {
+		return
+	}
+	var silent []string
+	r.mu.Lock()
+	for _, group := range r.groups(sites) {
+		if group.client.Send && r.workLocked(month, group.id).Done == "" {
+			silent = append(silent, group.client.Name)
+		}
+	}
+	r.mu.Unlock()
+	if len(silent) == 0 {
+		return
+	}
+	slices.SortFunc(silent, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	err = sender.show(ctx, sender.writer().workCard(now, silent))
+	if ctx.Err() != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err == nil {
+		err = r.changeWorkLocked(func(work *workFile) { work.Reminded = month })
+	}
+	if err != nil {
+		r.logger.Warn("The reminder about the reports did not go out, trying again soon", "error", err)
+		r.retryAt = now.Add(max(reportsRetry, retryAfter(err)))
+	}
 }
 
 func (r *Reports) threshold() int { return max(1, r.policy().FailureThreshold) }
@@ -500,16 +555,19 @@ type ReadyReport struct {
 // Report draws the report of a client, or of one site. The present month is
 // possible as well.
 func (r *Reports) Report(month, id, language string, now time.Time) (ReadyReport, error) {
-	if month == presentMonth {
-		month = now.In(r.zone).Format(monthLayout)
-	}
-	from, _, err := monthBounds(month, r.zone)
-	if err != nil {
-		return ReadyReport{}, errNoReport
-	}
-	sites, err := r.sitesOf(month, now)
-	if err != nil {
-		return ReadyReport{}, err
+	period, day := r.periodOf(month, now), month
+	var sites []SiteMonth
+	if period == firstPeriod {
+		sites, day = r.firstSites(id, now), now.In(r.zone).Format(time.DateOnly)
+	} else {
+		if _, _, err := monthBounds(period, r.zone); err != nil {
+			return ReadyReport{}, errNoReport
+		}
+		var err error
+		if sites, err = r.sitesOf(period, now); err != nil {
+			return ReadyReport{}, err
+		}
+		day = period
 	}
 	group, found := r.group(sites, id)
 	if !found {
@@ -518,15 +576,33 @@ func (r *Reports) Report(month, id, language string, now time.Time) (ReadyReport
 	r.mu.Lock()
 	look := ReportLook{Logo: r.logo, Name: r.settings.Name, Signed: !r.settings.Unsigned}
 	usual := r.settings.Language
-	r.mu.Unlock()
 	report := group.report()
-	ready := ReadyReport{Name: reportName(group.name(), month)}
+	report.First, report.Work = period == firstPeriod, r.workLocked(period, group.id)
+	r.mu.Unlock()
+	ready := ReadyReport{Name: reportName(group.name(), day)}
 	for _, site := range group.sites {
 		ready.Sites = append(ready.Sites, site.ID)
 	}
 	words := languageFor(language, r.languageOf(group.sites[0]), usual)
-	ready.Caption, ready.Content = words.caption(report, from), monthlyReport(report, words, look, r.zone)
+	ready.Caption, ready.Content = words.caption(report, r.zone), monthlyReport(report, words, look, r.zone)
 	return ready, nil
+}
+
+// periodOf gives the present month its real name.
+func (r *Reports) periodOf(month string, now time.Time) string {
+	if month == presentMonth {
+		return now.In(r.zone).Format(monthLayout)
+	}
+	return month
+}
+
+// firstSites are the sites of a client, or one site, since the first day.
+func (r *Reports) firstSites(id string, now time.Time) []SiteMonth {
+	ids := []string{id}
+	if client, found := r.clients.Get(id); found {
+		ids = client.SiteIDs
+	}
+	return r.repo.store.FirstDays(ids, r.zone, r.threshold(), now)
 }
 
 // group finds what belongs into the file of a client or of a single site.
@@ -537,6 +613,9 @@ func (r *Reports) group(sites []SiteMonth, id string) (reportGroup, bool) {
 	}
 	for _, group := range groups {
 		if index := slices.IndexFunc(group.sites, func(site SiteMonth) bool { return site.ID == id }); index >= 0 {
+			if len(group.sites) == 1 {
+				return group, true
+			}
 			group.id, group.sites = id, group.sites[index:index+1]
 			return group, true
 		}
@@ -577,7 +656,7 @@ func (r *Reports) sitesOf(month string, now time.Time) ([]SiteMonth, error) {
 }
 
 // reportName keeps the letters of every language and drops what a file name
-// cannot have.
+// cannot have. The month is the last part, or the day for a first report.
 func reportName(name, month string) string {
 	name = strings.Map(func(letter rune) rune {
 		if unicode.IsLetter(letter) || unicode.IsDigit(letter) || letter == '.' || letter == '-' {
@@ -604,6 +683,8 @@ type ReportsStatus struct {
 	NextAt time.Time           `json:"next_at"`
 	Error  string              `json:"error,omitempty"`
 	Months []ReportMonthStatus `json:"months"`
+	// First are the reports since the first day, for the end of an audit.
+	First []FirstReportStatus `json:"first"`
 }
 
 type ReportMonthStatus struct {
@@ -611,6 +692,17 @@ type ReportMonthStatus struct {
 	// Current means that the month is not over yet.
 	Current bool               `json:"current,omitempty"`
 	Sites   []ReportSiteStatus `json:"sites"`
+	// Written are the IDs of the clients and sites with a text about the work.
+	Written []string `json:"written"`
+}
+
+// FirstReportStatus is a client or a site that came not long ago.
+type FirstReportStatus struct {
+	ID string `json:"id"`
+	// Since is the first day.
+	Since   time.Time          `json:"since"`
+	Sites   []ReportSiteStatus `json:"sites"`
+	Written bool               `json:"written"`
 }
 
 type ReportSiteStatus struct {
@@ -654,22 +746,61 @@ func (r *Reports) Status(now time.Time) (ReportsStatus, error) {
 	telegram := r.telegram() != nil
 
 	panel := r.Panel()
+	first := r.firstReports(now)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	status := ReportsStatus{
 		Send: r.settings.Send, Language: languageFor(r.settings.Language).Code, Name: r.settings.Name, Signed: !r.settings.Unsigned,
-		Logo: panel.Logo, Telegram: telegram, NextAt: next, Error: r.trouble, Months: []ReportMonthStatus{},
+		Logo: panel.Logo, Telegram: telegram, NextAt: next, Error: r.trouble, Months: []ReportMonthStatus{}, First: first,
 	}
 	if len(sites) > 0 {
-		status.Months = append(status.Months, ReportMonthStatus{Month: present, Current: true, Sites: r.siteStatusesLocked(sites)})
+		status.Months = append(status.Months, ReportMonthStatus{Month: present, Current: true, Sites: r.siteStatusesLocked(sites), Written: r.writtenLocked(present)})
 	}
 	for _, month := range slices.Backward(slices.Sorted(maps.Keys(r.months))) {
 		if stored := r.months[month]; month != present && len(stored.Sites) > 0 {
-			status.Months = append(status.Months, ReportMonthStatus{Month: month, Sites: r.siteStatusesLocked(stored.Sites)})
+			status.Months = append(status.Months, ReportMonthStatus{Month: month, Sites: r.siteStatusesLocked(stored.Sites), Written: r.writtenLocked(month)})
 		}
 	}
 	return status, nil
+}
+
+func (r *Reports) writtenLocked(period string) []string {
+	ids := []string{}
+	for _, note := range r.work.Notes {
+		if note.Period == period {
+			ids = append(ids, note.ID)
+		}
+	}
+	return ids
+}
+
+// firstReports lists the clients and the sites of nobody that came not long ago,
+// the newest first.
+func (r *Reports) firstReports(now time.Time) []FirstReportStatus {
+	ids := []string{}
+	for _, client := range r.clients.List() {
+		ids = append(ids, client.ID)
+	}
+	for _, id := range r.repo.store.ids() {
+		if _, owned := r.clients.Of(id); !owned {
+			ids = append(ids, id)
+		}
+	}
+	first := []FirstReportStatus{}
+	for _, id := range ids {
+		sites := r.firstSites(id, now)
+		if len(sites) == 0 {
+			continue
+		}
+		r.mu.Lock()
+		first = append(first, FirstReportStatus{
+			ID: id, Since: togetherOf(sites).From, Sites: r.siteStatusesLocked(sites), Written: !r.workLocked(firstPeriod, id).empty(),
+		})
+		r.mu.Unlock()
+	}
+	slices.SortStableFunc(first, func(a, b FirstReportStatus) int { return b.Since.Compare(a.Since) })
+	return first
 }
 
 func (r *Reports) siteStatusesLocked(sites []SiteMonth) []ReportSiteStatus {

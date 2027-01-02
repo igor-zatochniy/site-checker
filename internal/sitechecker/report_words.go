@@ -19,6 +19,8 @@ type reportWords struct {
 	// The month alone, as in "December 2026", and days from one to another.
 	months        [12]string
 	days          string // day, day, month, year
+	span          string // day, month, day, month, year
+	spanOfYears   string // two days with their years
 	day           string // day, month, year
 	headline      reportHeadline
 	checksFine    string // checks
@@ -38,6 +40,12 @@ type reportWords struct {
 	checks, outageCount, downtime, longest, coverage, pace string
 
 	checkForms, outageForms func(count int) string
+
+	// What a person wrote about the work.
+	done, next, offer         string
+	score, scoreUp, scoreDown string // one score, or the one before and the one now
+	scoreSame                 string // score
+	scoreWas, scoreIs         string // score
 
 	daily, dailyNote, outageNote     string
 	outageList, moreOutages, notOver string // more outages has a count
@@ -63,7 +71,9 @@ var wordsOfReports = map[string]*reportWords{
 	"en": {
 		title: "Website report", titleOfMany: "Report about your websites",
 		months: [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"},
-		days:   "%d to %d %s %d", day: "%d %s %d",
+		days:   "%d to %d %s %d", span: "%d %s to %d %s %d", spanOfYears: "%s to %s", day: "%d %s %d",
+		done: "What was done", next: "What comes next", offer: "Ongoing support",
+		score: "SEO score: %d out of 100", scoreUp: "SEO score rose from %d to %d", scoreDown: "SEO score fell from %d to %d", scoreSame: "SEO score stayed at %d out of 100", scoreWas: "%d before", scoreIs: "%d now, out of 100",
 		headline: reportHeadline{
 			"Your site stayed up", "There were no outages during the checks", "Your site was down for %s",
 			"All of your sites stayed up",
@@ -99,7 +109,9 @@ var wordsOfReports = map[string]*reportWords{
 	"uk": {
 		title: "Звіт про сайт", titleOfMany: "Звіт про сайти",
 		months: [12]string{"січень", "лютий", "березень", "квітень", "травень", "червень", "липень", "серпень", "вересень", "жовтень", "листопад", "грудень"},
-		days:   "%d–%d %s %d р.", day: "%d %s %d р.",
+		days:   "%d–%d %s %d р.", span: "%d %s – %d %s %d р.", spanOfYears: "%s – %s", day: "%d %s %d р.",
+		done: "Що зроблено", next: "Що далі", offer: "Подальша підтримка",
+		score: "SEO-оцінка: %d зі 100", scoreUp: "SEO-оцінка зросла з %d до %d", scoreDown: "SEO-оцінка знизилася з %d до %d", scoreSame: "SEO-оцінка не змінилася: %d зі 100", scoreWas: "було %d", scoreIs: "стало %d зі 100",
 		headline: reportHeadline{
 			"Ваш сайт працював без збоїв", "Під час перевірок збоїв не було", "Ваш сайт не працював %s",
 			"Усі ваші сайти працювали без збоїв",
@@ -135,7 +147,9 @@ var wordsOfReports = map[string]*reportWords{
 	"ru": {
 		title: "Отчёт о сайте", titleOfMany: "Отчёт о сайтах",
 		months: [12]string{"январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"},
-		days:   "%d–%d %s %d г.", day: "%d %s %d г.",
+		days:   "%d–%d %s %d г.", span: "%d %s – %d %s %d г.", spanOfYears: "%s – %s", day: "%d %s %d г.",
+		done: "Что сделано", next: "Что дальше", offer: "Дальнейшая поддержка",
+		score: "SEO-оценка: %d из 100", scoreUp: "SEO-оценка выросла с %d до %d", scoreDown: "SEO-оценка снизилась с %d до %d", scoreSame: "SEO-оценка не изменилась: %d из 100", scoreWas: "было %d", scoreIs: "стало %d из 100",
 		headline: reportHeadline{
 			"Ваш сайт работал без сбоев", "Во время проверок сбоев не было", "Ваш сайт не работал %s",
 			"Все ваши сайты работали без сбоев",
@@ -171,7 +185,9 @@ var wordsOfReports = map[string]*reportWords{
 	"de": {
 		title: "Website-Bericht", titleOfMany: "Bericht über Ihre Websites",
 		months: [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
-		days:   "%d.–%d. %s %d", day: "%d. %s %d",
+		days:   "%d.–%d. %s %d", span: "%d. %s – %d. %s %d", spanOfYears: "%s – %s", day: "%d. %s %d",
+		done: "Was erledigt wurde", next: "Wie es weitergeht", offer: "Laufende Betreuung",
+		score: "SEO-Bewertung: %d von 100", scoreUp: "SEO-Bewertung von %d auf %d gestiegen", scoreDown: "SEO-Bewertung von %d auf %d gefallen", scoreSame: "SEO-Bewertung unverändert: %d von 100", scoreWas: "vorher %d", scoreIs: "jetzt %d von 100",
 		headline: reportHeadline{
 			"Ihre Website war durchgehend erreichbar", "Bei den Prüfungen gab es keine Ausfälle", "Ihre Website war %s nicht erreichbar",
 			"Alle Ihre Websites waren durchgehend erreichbar",
@@ -225,14 +241,31 @@ func (l *clientLanguage) monthName(month time.Time) string {
 	return fmt.Sprintf("%s %d", l.report().months[month.Month()-1], month.Year())
 }
 
-// period names the days that the report covers. They are always in one month.
+// period names the days that the report covers.
 func (l *clientLanguage) period(site SiteMonth, zone *time.Location) string {
+	words := l.report()
 	from, to := site.From.In(zone), site.To.Add(-time.Nanosecond).In(zone)
-	month := l.months[from.Month()-1]
-	if from.Day() == to.Day() {
-		return fmt.Sprintf(l.report().day, to.Day(), month, to.Year())
+	start, end := l.months[from.Month()-1], l.months[to.Month()-1]
+	day := func(moment time.Time, month string) string {
+		return fmt.Sprintf(words.day, moment.Day(), month, moment.Year())
 	}
-	return fmt.Sprintf(l.report().days, from.Day(), to.Day(), month, to.Year())
+	switch {
+	case from.Year() != to.Year():
+		return fmt.Sprintf(words.spanOfYears, day(from, start), day(to, end))
+	case from.Month() != to.Month():
+		return fmt.Sprintf(words.span, from.Day(), start, to.Day(), end, to.Year())
+	case from.Day() != to.Day():
+		return fmt.Sprintf(words.days, from.Day(), to.Day(), end, to.Year())
+	}
+	return day(to, end)
+}
+
+// periodOf is the month of a report, or its days if it is the first one.
+func (l *clientLanguage) periodOf(report clientReport, zone *time.Location) string {
+	if report.First {
+		return l.period(togetherOf(report.Sites), zone)
+	}
+	return l.monthName(report.Sites[0].From.In(zone))
 }
 
 func (l *clientLanguage) number(value int) string {
@@ -405,18 +438,18 @@ func (l *clientLanguage) storyOfMany(sites []SiteMonth, zone *time.Location, spe
 }
 
 // caption goes with the file, ready to be passed on to the client.
-func (l *clientLanguage) caption(report clientReport, month time.Time) string {
-	words := l.report()
+func (l *clientLanguage) caption(report clientReport, zone *time.Location) string {
+	words, period := l.report(), l.periodOf(report, zone)
 	if len(report.Sites) == 1 {
 		site := report.Sites[0]
-		caption := fmt.Sprintf("%s: %s, %s\n\n%s.\n%s: %s.", words.title, shortSiteName(site.URL), l.monthName(month),
-			l.headline(site), words.uptime, l.uptime(site.stats()))
+		caption := fmt.Sprintf("%s: %s, %s\n\n%s%s.\n%s: %s.", words.title, shortSiteName(site.URL), period,
+			l.workInShort(report.Work), l.headline(site), words.uptime, l.uptime(site.stats()))
 		if report.shows(reportPartSpeed) {
 			caption += fmt.Sprintf(" %s: %s.", words.average, l.answerOf(site))
 		}
 		return caption
 	}
-	caption := fmt.Sprintf("%s: %s, %s\n\n%s.\n", words.titleOfMany, report.Client, l.monthName(month), l.headlineOfMany(report.Sites))
+	caption := fmt.Sprintf("%s: %s, %s\n\n%s%s.\n", words.titleOfMany, report.Client, period, l.workInShort(report.Work), l.headlineOfMany(report.Sites))
 	for _, site := range report.Sites {
 		line := fmt.Sprintf("\n%s: %s %s", shortSiteName(site.URL), l.inside(words.columns[1]), l.uptime(site.stats()))
 		if report.shows(reportPartSpeed) {

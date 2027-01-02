@@ -38,7 +38,7 @@ const (
 var (
 	errNewerCopy     = errors.New("a newer version of Site Checker made this copy, install that version first")
 	errCopyBusy      = errors.New("another copy is being made or loaded, try again in a minute")
-	importedNames    = []string{stateBackupFileName, stateFileName, settingsFileName, absenceFileName, clientsFileName, reportsFolder, checksFolder}
+	importedNames    = []string{stateBackupFileName, stateFileName, settingsFileName, absenceFileName, clientsFileName, workFileName, reportsFolder, checksFolder}
 	copiedReportName = regexp.MustCompile(`^` + reportsFolder + `/\d{4}-\d{2}\.json$`)
 	copiedChecksName = regexp.MustCompile(`^` + checksFolder + `/\d{4}-\d{2}-\d{2}\` + journalExtension + `$`)
 )
@@ -103,7 +103,7 @@ func (k *DataKeeper) Write(to io.Writer, password, serverSettings string, now ti
 			return err
 		}
 	}
-	names := []string{settingsFileName, absenceFileName, clientsFileName}
+	names := []string{settingsFileName, absenceFileName, clientsFileName, workFileName}
 	reports, err := filepath.Glob(filepath.Join(k.repo.dir, reportsFolder, "????-??.json"))
 	if err != nil {
 		return err
@@ -195,7 +195,7 @@ func unpackCopy(from io.Reader, password, dir string) (CopyAbout, error) {
 
 func copiedName(name string) bool {
 	switch name {
-	case copyAboutName, stateFileName, settingsFileName, absenceFileName, clientsFileName, serverCopyName:
+	case copyAboutName, stateFileName, settingsFileName, absenceFileName, clientsFileName, workFileName, serverCopyName:
 		return true
 	}
 	return copiedChecksName.MatchString(name) || copiedReportName.MatchString(name)

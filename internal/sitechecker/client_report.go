@@ -14,6 +14,10 @@ type clientReport struct {
 	// Without names the parts that this client does not get.
 	Without []string
 	Sites   []SiteMonth
+	// Work is what a person wrote. It has a page of its own before the numbers.
+	Work WorkNote
+	// First means that the report begins on the first day and not with a month.
+	First bool
 }
 
 func (c clientReport) shows(part string) bool { return !slices.Contains(c.Without, part) }
@@ -56,10 +60,10 @@ func uptimeTogether(sites []SiteMonth) PeriodStats {
 	return stats
 }
 
-// monthlyReport makes the PDF: a page for each site, and one about all of them
-// before that if there are several.
+// monthlyReport makes the PDF: what was done if a person wrote it, a page about
+// all sites if there are several, and a page for each of them.
 func monthlyReport(report clientReport, language *clientLanguage, look ReportLook, zone *time.Location) []byte {
-	month := language.monthName(report.Sites[0].From.In(zone))
+	month := language.periodOf(report, zone)
 	var sheets []*reportSheet
 	sheet := func() *reportSheet {
 		sheet := &reportSheet{language: language, words: language.report(), zone: zone, report: report, y: 44}
@@ -68,6 +72,9 @@ func monthlyReport(report clientReport, language *clientLanguage, look ReportLoo
 		return sheet
 	}
 	name, total := siteName(report.Sites[0].URL), togetherOf(report.Sites)
+	if !report.Work.empty() {
+		workPages(sheet, total)
+	}
 	if len(report.Sites) > 1 {
 		name = report.Client
 		first := sheet()

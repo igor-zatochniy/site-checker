@@ -351,7 +351,7 @@ func TestImportSurvivesPowerCut(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(dir, reportsFolder), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		for name, content := range map[string]string{filepath.Join(reportsFolder, "2026-11.json"): "{}", clientsFileName: `{"format":1,"clients":[]}`} {
+		for name, content := range map[string]string{filepath.Join(reportsFolder, "2026-11.json"): "{}", clientsFileName: `{"format":1,"clients":[]}`, workFileName: `{"format":1,"notes":[]}`} {
 			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 				t.Fatal(err)
 			}

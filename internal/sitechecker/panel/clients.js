@@ -201,6 +201,7 @@ function clientPart(client, all) {
     h('div', { class: 'client-head' }, h('h2', {}, client.name), summary(sites),
       h('div', { class: 'client-actions' },
         sites.some((row) => row.stats.checks_total) ? h('a', { class: 'text-button', href: `/api/v1/reports/current/${encodeURIComponent(client.id)}`, target: '_blank', rel: 'noopener', 'aria-label': `Open this month's report of ${client.name}` }, 'Report so far') : null,
+        sites.length ? h('a', { class: 'text-button', href: '/reports', 'aria-label': `Write what was done for ${client.name}` }, 'What was done') : null,
         h('button', { type: 'button', class: 'text-button', 'aria-label': `Edit ${client.name}`, onClick: () => openClient(client) }, 'Edit'))),
     sites.length ? h('ul', { class: 'client-sites' }, sites.map((row) => siteLine(row))) : h('p', { class: 'hint' }, 'No sites yet. Edit the client and choose them.'),
     h('p', { class: 'hint' }, terms(client, sites)));
