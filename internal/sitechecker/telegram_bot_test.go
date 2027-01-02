@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -326,16 +327,31 @@ func TestTelegramBotTakesOutages(t *testing.T) {
 	fake.updates <- tap(4, now+1, fromStranger)
 	fake.updates <- `[{"update_id":5,"callback_query":{"id":"9","data":"status","message":{` + fromOurs + `}}}]`
 	fake.wait(t, 2)
+	fake.updates <- strings.Replace(tap(6, now+1, fromOurs), "Igor <b>", "Olena", 1)
+	fake.wait(t, 2)
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	want := []string{edited, "answerCallbackQuery Nothing to do: this is over already.", edited, "answerCallbackQuery",
-		edited, "answerCallbackQuery Igor <b> is on it already.", "answerCallbackQuery"}
+		edited, "answerCallbackQuery You are on it", "answerCallbackQuery", edited, "answerCallbackQuery Igor <b> is on it already."}
 	if got := fake.calls[4:]; !slices.Equal(got, want) {
 		t.Errorf("calls = %q\nwant    %q", got, want)
 	}
-	if want := "👍 <b>Igor &lt;b&gt; is on it</b>\nNo more messages until the sites are back."; fake.sent[0] != want {
-		t.Errorf("message = %q, want %q", fake.sent[0], want)
+	// The answer stays in the chat: how many sites, who, since when, and what
+	// happens after the recovery.
+	if want := regexp.MustCompile(`^👍 <b>Igor &lt;b&gt; is on it: 2 sites</b>\nTaken at <tg-time [^>]+>\d\d:\d\d UTC</tg-time>\. ` +
+		`No more reminders until recovery\. You get a message when the sites are back\.\n\n<blockquote>1\.1\.1\.1/a\n1\.1\.1\.1/b</blockquote>$`); !want.MatchString(fake.sent[0]) {
+		t.Errorf("message = %q", fake.sent[0])
+	}
+	outage := Incident{AcknowledgedAt: time.Date(2027, 1, 2, 11, 20, 0, 0, time.UTC), AcknowledgedBy: "Igor"}
+	const at = `<tg-time unix="1798888800" format="t">11:20 UTC</tg-time>`
+	if got, want := writerIn("en", "", true).takenCard([]Incident{outage}, []string{"shop.example"}, false).text,
+		"👍 <b>You are on it</b>\nTaken at "+at+". No more reminders until recovery. You get a message when it is back.\n\n<blockquote>shop.example</blockquote>"; got != want {
+		t.Errorf("one outage:\n got %s\nwant %s", got, want)
+	}
+	if got, want := writerIn("uk", "", true).takenCard([]Incident{outage, outage, outage}, nil, true).text,
+		"👍 <b>Igor працює над цим: 3 сайти</b>\nПочаток роботи: "+at+". Нагадувань не буде до відновлення. Коли сайти запрацюють, надійде повідомлення."; got != want {
+		t.Errorf("three outages:\n got %s\nwant %s", got, want)
 	}
 	if !sender.listens.Load() {
 		t.Error("the bot answers, but the messages would have no button")

@@ -7,7 +7,7 @@ import { openCommands } from './command.js';
 import { alertsNotice } from './alerts.js';
 import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { loginView } from './login.js';
-import { openAdd, sitesView } from './sites.js';
+import { openAdd, sitesView, timerParts } from './sites.js';
 import { load as loadSite, siteView } from './site.js';
 import { load as loadIncidents, incidentsView } from './incidents.js';
 import { reportView } from './report.js';
@@ -201,7 +201,7 @@ async function begin() {
 
 // The time of an outage runs without drawing the whole page every second.
 setInterval(() => {
-  for (const node of document.querySelectorAll('[data-since]')) node.textContent = format.stopwatch(Date.now() - Number(node.dataset.since));
+  for (const node of document.querySelectorAll('[data-since]')) patch(node, timerParts(Date.now() - Number(node.dataset.since)));
 }, 1000);
 
 onChange(render);

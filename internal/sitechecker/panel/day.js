@@ -101,7 +101,7 @@ function labels(from, to, outages, absences, down) {
   if (outage) {
     const end = outage.end || new Date();
     const right = place(end) < 76;
-    parts.push(h('span', { class: `strip-label ${right ? '' : 'is-left'}`, key: 'outage', style: { left: `${right ? place(end) + 1.2 : Math.max(0, place(outage.start)) - 1}%` } }, `Down for ${format.duration(end - outage.start)}`));
+    parts.push(h('span', { class: `strip-label ${right ? '' : 'is-left'}`, key: 'outage', style: { left: `${right ? place(end) + 1.2 : Math.max(0, place(outage.start)) - 1}%` } }, `Down for ${outage.end ? format.duration(end - outage.start) : format.soFar(end - outage.start)}`));
   }
   if (absence) {
     const middle = Math.min(88, Math.max(12, (place(absence.start) + place(absence.end)) / 2));

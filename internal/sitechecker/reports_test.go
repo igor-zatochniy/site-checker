@@ -200,7 +200,7 @@ func TestReportInEveryLanguage(t *testing.T) {
 	for code, wants := range map[string][3][]string{
 		"en": {
 			{"Website report", "December 2026", "shop.test", "Your site stayed up", "44,640 checks and not one failure. The site also answered fast.", "100%", "420 ms", "2.4 s", "0 min", "44,640 checks, 1 to 31 December 2026", "Checked with Site Checker"},
-			{"Your site was down for 4 minutes", "It happened on 1 December at 17:44.", "99.99%", "1 December", "17:44–17:48", "4 min", "No answer in 10 s", "Time zone: Europe/Kyiv."},
+			{"Your site was down for 4 minutes", "It happened on 1 December at 17:44.", "99.99%", "1 December", "17:44–17:48", "4 min", "No response within 10 s", "Time zone: Europe/Kyiv."},
 			{"There were no outages during the", "44,640 checks. 3 failed, and each time the site was back right away. The site answers", "slowly, and that is worth fixing. The checks were running 80% of the time.", "1.4 s", "80%", "44,640 checks, 27 to 31 December 2026"},
 		},
 		"uk": {

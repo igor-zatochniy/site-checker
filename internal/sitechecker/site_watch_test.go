@@ -446,7 +446,7 @@ func TestTelegramWarningCards(t *testing.T) {
 			"🟢 <b>Site Checker can open a.example again</b>\nIt could not for 40 minutes, since " + since + ". For visitors the site worked all the time."},
 		"two refuse only here": {[]AlertPayload{event(alertEventAccessLost, "b.example", refused("context deadline exceeded")), event(alertEventAccessLost, "a.example", refused("unexpected status 403"))}, false,
 			"🟡 <b>Only Site Checker cannot open 2 sites</b>\nThey work from other countries, so visitors can use them. If they share a host, it may block the address of Site Checker. " +
-				"Meanwhile the checks come from other countries.\n\n<blockquote>a.example: status 403\nb.example: no answer</blockquote>"},
+				"Meanwhile the checks come from other countries.\n\n<blockquote>a.example: status 403\nb.example: no response</blockquote>"},
 		"two certificates": {[]AlertPayload{event(alertEventCertificateExpiring, "b.example", ends(daysOf(7))), event(alertEventCertificateExpiring, "a.example", ends(daysOf(2)))}, false,
 			"🟡 <b>2 certificates end soon</b>\nThey should have renewed themselves by now, so ask the host why they did not.\n\n<blockquote>a.example: in 2 days\nb.example: in 7 days</blockquote>"},
 		"two domains": {[]AlertPayload{event(alertEventDomainExpiring, "b.example", ends(daysOf(7))), event(alertEventDomainExpiring, "a.example", ends(-time.Hour))}, false,

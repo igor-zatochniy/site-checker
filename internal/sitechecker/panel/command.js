@@ -1,18 +1,18 @@
 import { h } from './dom.js';
 import { icons, hidden, openDialog } from './parts.js';
-import { check, LABELS, openAdd, pauseForAnHour, rows, setEnabled, take } from './sites.js';
+import { check, LABELS, openAdd, pauseForAnHour, rows, setEnabled } from './sites.js';
+import { effect, isFree, take } from './duty.js';
 import { connected, openAlerts } from './alerts.js';
 import { canBeWatched, hasCopies, openData, openWatch } from './data.js';
 import { openNote } from './note.js';
 import { hasSignals, openSignal } from './signal.js';
 import { hasReports } from './monthly.js';
 import { clients, hasClients, openClient } from './clients.js';
-import { takenBy } from './store.js';
 
 // Ctrl K: every page and every action, found by typing a few letters.
 
 const SHOWN = 8;
-const ORDER = ['down', 'failing', 'new', 'up', 'paused'];
+const ORDER = ['down', 'failing', 'unknown', 'new', 'up', 'paused'];
 
 // "лмшелф" is "kvitka" typed in the wrong keyboard layout.
 const CYRILLIC = 'йцукенгшщзхїъфывіапролджєэячсмитьбюё';
@@ -28,10 +28,9 @@ function found(query, all) {
 function siteActions(row, go) {
   const paused = row.status === 'paused';
   const site = !row.monitor.signal;
-  const free = row.status === 'down' && connected() && !takenBy(row.open_incident);
   return [
     { text: site ? 'Open the site page' : 'Open its page', run: () => go(`/sites/${row.id}`) },
-    free ? { text: 'I am on it, no more reminders', run: () => take([row]) } : null,
+    isFree(row) ? { text: `I am on it. ${effect()}`, run: () => take([row]) } : null,
     paused || !site ? null : { text: 'Check it now', run: () => check([row]) },
     site ? { text: 'Write a note for the client', run: () => openNote(row.monitor) } : null,
     site ? { text: 'Open the client report', run: () => go(`/report?sites=${row.id}`) } : null,
@@ -42,7 +41,9 @@ function siteActions(row, go) {
 
 function general(all, go) {
   const active = all.filter((row) => row.status !== 'paused' && !row.monitor.signal);
+  const free = all.filter(isFree);
   return [
+    free.length ? { text: `I am on it: ${free.length === 1 ? free[0].name : `${free.length} sites`}. ${effect()}`, run: () => take(free) } : null,
     active.length ? { text: `Check ${active.length === 1 ? 'the site' : `all ${active.length} sites`} now`, run: () => check(active) } : null,
     { text: 'Add sites', run: openAdd },
     hasSignals() ? { text: 'Watch a bot or a backup by its signals', run: () => openSignal() } : null,

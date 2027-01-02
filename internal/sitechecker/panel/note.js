@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { refresh } from './store.js';
+import { findSite, refresh, statusOf } from './store.js';
 import { closeButton, copy, openDialog, say } from './parts.js';
 import { LANGUAGE_NAMES, languageChoice, likelyLanguage } from './languages.js';
 
@@ -10,6 +10,8 @@ import { LANGUAGE_NAMES, languageChoice, likelyLanguage } from './languages.js';
 export async function openNote(monitor) {
   const name = format.siteName(monitor.url);
   const note = { language: likelyLanguage(monitor.client_language).code, text: '', failed: false };
+  const site = findSite(monitor.id);
+  const down = Boolean(site) && statusOf(site) === 'down';
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const controls = openDialog((self) => [
@@ -18,6 +20,7 @@ export async function openNote(monitor) {
       languageChoice(note.language, choose),
       h('div', { class: 'field' }, h('label', { for: 'note-text' }, `About ${name}`),
         h('textarea', { id: 'note-text', rows: 5, lang: note.language, value: note.text, onInput: (event) => { note.text = event.target.value; } }),
+        down ? h('span', { class: 'hint' }, 'It names no cause, because no check can tell one. Add the cause as soon as the host or your team confirms it.') : null,
         h('span', { class: 'error', role: 'alert' }, note.failed ? 'The note was not written. Choose the language again.' : '')),
       h('div', { class: 'dialog-actions' }, h('button', { type: 'submit', class: 'button big', autofocus: true }, 'Copy the note'))),
   ], { label: 'note-title' });

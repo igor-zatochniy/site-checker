@@ -1,22 +1,23 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { QUARTER, state, changed, refresh, checkNow, forgetDay, inParallel, statusOf, takenBy, threshold, isLate, memory, onDesktop, noResult } from './store.js';
+import { QUARTER, state, changed, refresh, checkNow, forgetDay, inParallel, statusOf, takenBy, takenSince, threshold, isLate, memory, onDesktop, noResult } from './store.js';
 import { bars, closeButton, hidden, icons, offer, openDialog, say, shell } from './parts.js';
 import { connected, openAlerts, trouble } from './alerts.js';
 import { absencesSince, absentText, coverage, dayAxis, dayOf, outagesSince, share, sharedDay, siteDay } from './day.js';
 import { openNote } from './note.js';
 import { hasCopies, openData } from './data.js';
 import { troubles } from './trouble.js';
-import { fromElsewhere } from './places.js';
+import { explain } from './places.js';
+import { duty, dutyButton } from './duty.js';
 import { hasSignals, lastSignal, openSignal, silence, waitOf } from './signal.js';
 import { clients, groupSites, groupsSites, hasClients, openClient, ownerOf, summary } from './clients.js';
 
 const list = { filter: 'all', query: '', sort: 'status', direction: 1, picked: new Set() };
 
-export const ORDER = { down: 0, failing: 1, new: 2, up: 3, paused: 4 };
-export const LABELS = { down: 'Down', failing: 'Failing', new: 'Checking', up: 'Up', paused: 'Paused' };
-const GROUPS = [['all', 'All'], ['down', 'Down'], ['up', 'Up'], ['waiting', 'Waiting'], ['paused', 'Paused']];
+export const ORDER = { down: 0, failing: 1, unknown: 2, new: 3, up: 4, paused: 5 };
+export const LABELS = { down: 'Down', failing: 'Failing', unknown: 'Unknown', new: 'Checking', up: 'Up', paused: 'Paused' };
+const GROUPS = [['all', 'All'], ['down', 'Down'], ['unknown', 'Unknown'], ['up', 'Up'], ['waiting', 'Waiting'], ['paused', 'Paused']];
 const silentSoFar = ({ monitor, status }) => status === 'new' && Boolean(monitor.signal) && !lastSignal(monitor);
 const inGroup = (row, group) => group === 'all' || group === row.status || (group === 'down' && row.status === 'failing') || (row.status === 'new' && group === (silentSoFar(row) ? 'waiting' : 'up'));
 
@@ -45,9 +46,19 @@ export function rows() {
 
 const SLOW = 1000;
 
+// The last attempt, for a site that nobody looked at since.
+function lastLook(monitor) {
+  const last = format.time(monitor.last_checked_at);
+  return last ? `Last checked ${format.when(last)}, no news since` : 'No checks yet';
+}
+
 // What a person should know about a site, apart from its numbers.
 function news(row, yesterday, usual) {
-  if (row.status === 'down') return { text: `Down since ${format.since(format.time(row.open_incident.first_failure_at))}${takenBy(row.open_incident) ? `, ${takenBy(row.open_incident)}` : ''}` };
+  if (row.status === 'down') {
+    const start = format.time(row.open_incident.first_failure_at);
+    return { text: `Down for ${format.soFar(Date.now() - start)}, since ${format.since(start)}${takenBy(row.open_incident) ? `. ${format.sentence(takenSince(row.open_incident))}` : ''}` };
+  }
+  if (row.status === 'unknown') return { text: lastLook(row.monitor) };
   if (silentSoFar(row)) return { text: 'Waiting for the first signal' };
   if (row.status === 'failing' && row.monitor.signal) return { text: silence(row.monitor, row.open_incident) };
   if (row.status === 'failing') return { text: `Missed ${format.plural(row.open_incident.failure_count, 'check')}, it may be a short glitch` };
@@ -84,6 +95,7 @@ export function answer(row) {
   if (row.status === 'paused') return row.monitor.resume_at ? `Paused until ${format.clock(format.time(row.monitor.resume_at))}` : 'Not checked';
   if (row.monitor.signal && row.status === 'new') return lastSignal(row.monitor) ? 'Waiting' : 'No signal yet';
   if (row.monitor.signal && row.status === 'up') return format.sentence(format.ago(lastSignal(row.monitor)));
+  if (row.status === 'unknown') return 'No fresh checks';
   if (row.status === 'new') return row.recent_checks.length ? 'Waiting' : 'First check';
   if (row.status === 'up') return format.milliseconds(row.monitor.last_latency_ms || 0);
   return cause(row).short;
@@ -94,16 +106,18 @@ export function answer(row) {
 function banner(all) {
   const by = (status) => all.filter((row) => row.status === status);
   const [down, failing, fresh, active] = [by('down'), by('failing'), by('new'), all.filter((row) => row.status !== 'paused')];
+  const unknown = by('unknown');
   const watched = active.filter((row) => row.status !== 'new');
+  const last = Math.max(0, ...active.map((row) => format.time(row.monitor.last_checked_at)?.getTime() || 0));
+  const seen = last ? format.when(new Date(last)) : '';
 
   if (state.unreachable && onDesktop()) {
-    return hero('late', 'Site Checker is closed', 'Nobody checks your sites now. Start it again, and this page goes on by itself.');
+    return hero('late', 'Site Checker is closed', `Nobody checks your sites now${seen ? `. The last checks were ${seen}` : ''}. Start it again, and this page goes on by itself.`);
   }
   if (state.overview.offline && active.length) {
-    return hero('late', `${onDesktop() ? 'This computer' : 'The server'} is offline`, 'Your sites may be fine. The checks go on as soon as the internet is back.');
+    return hero('late', `${onDesktop() ? 'This computer' : 'The server'} is offline`, `Nobody knows how the sites are now, and they may be fine.${seen ? ` The last checks were ${seen}.` : ''} The checks go on as soon as the internet is back.`);
   }
   if (active.length && active.every((row) => isLate(row.monitor))) {
-    const last = Math.max(0, ...active.map((row) => format.time(row.monitor.last_checked_at)?.getTime() || 0));
     return hero('late', 'The checks have stopped', last
       ? `No results since ${format.since(new Date(last))}, so nobody knows how the sites are now. ${onDesktop() ? 'Quit Site Checker and start it again.' : 'Restart Site Checker on the server.'}`
       : onDesktop() ? 'No results at all so far. Quit Site Checker and start it again.' : 'No results at all so far. Restart Site Checker on the server. If its parts run separately, check the scheduler and the worker.');
@@ -120,6 +134,12 @@ function banner(all) {
       `${failing.length === 1 ? `${cause(first).short}. ` : ''}It may be a short glitch. A site counts as down after ${threshold()} failures in a row.`,
       { actions: h('button', { type: 'button', class: 'button line', onClick: () => check(failing) }, failing.some((row) => row.busy) ? 'Checking' : 'Check now') });
   }
+  if (unknown.length) {
+    const [one] = unknown;
+    return hero('late', unknown.length === 1 ? `Nobody knows how ${one.name} is now` : `${unknown.length} sites have no fresh checks`,
+      `${unknown.length === 1 ? `${lastLook(one.monitor)}.` : 'Nobody knows how they are now.'} ${unknown.length < active.length ? 'The others are checked as usual. ' : ''}${onDesktop() ? 'If this does not end in a minute, quit Site Checker and start it again.' : 'If this does not end in a minute, restart Site Checker on the server.'}`,
+      unknown.every((row) => row.monitor.signal) ? {} : { actions: h('button', { type: 'button', class: 'button line', onClick: () => check(unknown) }, unknown.some((row) => row.busy) ? 'Checking' : 'Check now') });
+  }
   if (!active.length) return hero('paused', 'All checks are paused', 'Nobody hears about an outage until you resume them.');
   if (!watched.length && fresh.every((row) => row.monitor.signal && !lastSignal(row.monitor))) {
     return hero('up', `Waiting for ${fresh.length === 1 ? fresh[0].name : 'the first signals'}`, 'Its address is on its page. Until the first signal comes, nobody gets a message.');
@@ -131,39 +151,81 @@ function banner(all) {
 function hero(kind, title, text, { actions = null, big = false, strip = null, aside = null } = {}) {
   return h('section', { class: `hero hero-${kind}${strip ? ' has-strip' : ''}` }, h('div', { class: 'wrap' },
     h('div', { class: 'hero-row' },
-      h('div', { class: 'hero-text' }, h('h1', { tabindex: '-1', 'aria-live': 'polite', class: big ? 'is-big' : null }, title), aside || kind !== 'up' ? h('p', {}, text) : null, aside && actions ? h('div', { class: 'hero-actions' }, actions) : null),
+      h('div', { class: 'hero-text' }, h('h1', { tabindex: '-1', 'aria-live': 'polite', class: big ? 'is-big' : null }, title), Array.isArray(text) ? text : kind !== 'up' ? h('p', {}, text) : null, aside && actions ? h('div', { class: 'hero-actions' }, actions) : null),
       aside || (kind === 'up' ? h('p', { class: 'hero-recap' }, text) : actions ? h('div', { class: 'hero-actions' }, actions) : null)),
     strip));
 }
 
-// An outage: how long it lasts, what to look at first, and what to do.
-function downBanner(down) {
-  const starts = down.map((row) => format.time(row.open_incident.first_failure_at));
-  const since = new Date(Math.min(...starts));
+// An outage: what happened, how long it lasts, who is on it, and what to do.
+// The facts stand first. What may be behind them comes after, and says so.
+function downBanner(rows) {
+  const startOf = (row) => format.time(row.open_incident.first_failure_at);
+  const down = [...rows].sort((a, b) => startOf(a) - startOf(b));
   const [first] = down;
+  const since = startOf(first);
   const single = down.length === 1;
   const site = single && !first.monitor.signal;
-  const free = down.filter((row) => !takenBy(row.open_incident));
   const silent = !connected() && !trouble();
-  const taken = free.length < down.length ? takenBy(down.find((row) => takenBy(row.open_incident)).open_incident) : '';
-  const text = single
-    ? `${cause(first).short} since ${format.since(since)}. ${format.meaning(cause(first).kind)}`
-    : `${down.slice(0, 3).map((row) => row.name).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''}. The first one since ${format.since(since)}.`;
-  const lead = connected() && free.length > 0;
+  const lead = dutyButton(down);
   const checks = single && state.latest?.id === first.id ? state.latest.checks : first.recent_checks;
-  return hero('down', single ? `${first.name} is down` : `${format.number(down.length)} sites are down`,
-    [text, single && fromElsewhere(first.open_incident.elsewhere) ? ` ${fromElsewhere(first.open_incident.elsewhere)}` : '', taken && !free.length ? ` ${format.sentence(taken)} since ${format.since(format.time(down[0].open_incident.acknowledged_at))}.` : '',
-      silent ? [' Nobody got a message. ', h('button', { type: 'button', class: 'link on-color', onClick: openAlerts }, 'Connect messages')] : null], {
-      actions: [
-        lead ? h('button', { type: 'button', class: 'button dark', onClick: () => take(free) }, 'I am on it') : null,
-        site ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: first.monitor.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the site', hidden(' in a new tab')) : null,
-        site ? h('button', { type: 'button', class: 'button line', onClick: () => openNote(first.monitor) }, 'Note for the client') : null,
-        single && !site ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: `/sites/${first.id}` }, 'Show its history') : null,
-        down.some((row) => !row.monitor.signal) ? h('button', { type: 'button', class: 'button line', onClick: () => check(down) }, down.some((row) => row.busy) ? 'Checking' : 'Check now') : null,
-      ],
-      aside: h('div', { class: 'timer', role: 'timer', 'aria-label': `Down for ${format.duration(Date.now() - since)}` }, h('span', { 'data-since': String(+since), 'aria-hidden': 'true' }, format.stopwatch(Date.now() - since))),
-      strip: single ? h('div', { class: 'strip' }, h('div', { class: 'bars bars-wide', role: 'img', 'aria-label': `The last ${format.plural(checks.length, 'check')}, ${checks.filter((point) => !point.success).length} failed` }, bars(checks))) : sharedDay(),
-    });
+  const facts = [
+    h('p', { class: 'fact' }, single ? factOf(first) : groupFact(down)),
+    h('p', {}, single ? explain(first.monitor, first.open_incident, cause(first)) : groupGuess(down, startOf)),
+    silent ? h('p', {}, 'Nobody got a message. ', h('button', { type: 'button', class: 'link on-color', onClick: openAlerts }, 'Connect messages')) : null,
+    duty(down),
+  ];
+  return hero('down', single ? `${first.name} is down` : `${format.number(down.length)} sites are down`, facts, {
+    actions: [
+      lead,
+      site ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: first.monitor.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open the site', hidden(' in a new tab')) : null,
+      site ? h('button', { type: 'button', class: 'button line', onClick: () => openNote(first.monitor) }, 'Note for the client') : null,
+      single && !site ? h('a', { class: `button ${lead ? 'line' : 'dark'}`, href: `/sites/${first.id}` }, 'Show its history') : null,
+      down.some((row) => !row.monitor.signal) ? h('button', { type: 'button', class: `button ${lead || site ? 'line' : 'dark'}`, onClick: () => check(down) }, down.some((row) => row.busy) ? 'Checking' : 'Check now') : null,
+    ],
+    aside: timer(since, single ? null : first.name),
+    strip: single ? h('div', { class: 'strip' }, h('div', { class: 'bars bars-wide', role: 'img', 'aria-label': `The last ${format.plural(checks.length, 'check')}, ${checks.filter((point) => !point.success).length} failed` }, bars(checks))) : sharedDay(),
+  });
+}
+
+// How long it lasts, in numbers that nobody takes for the time of day. For a
+// group it names the outage that the count starts from.
+function timer(since, first) {
+  const span = Date.now() - since;
+  return h('div', { class: 'timer', role: 'timer', 'aria-label': `${first ? `The first one, ${first}, has been down` : 'Down'} for ${format.soFar(span)}, since ${format.since(since)}` },
+    h('span', { class: 'timer-label', 'aria-hidden': 'true' }, first ? 'The first one is down for' : 'Down for'),
+    h('span', { class: 'timer-value', 'data-since': String(+since), 'aria-hidden': 'true' }, timerParts(span)),
+    h('span', { class: 'timer-label', 'aria-hidden': 'true' }, `${first ? `${first}, ` : ''}since ${format.since(since)}`));
+}
+
+export const timerParts = (span) => format.stopwatch(span).map(([value, unit]) => h('span', {}, value, h('small', {}, unit)));
+
+function factOf(row) {
+  const { short, name } = cause(row);
+  const { failure_count: failures } = row.open_incident;
+  const what = name ? `${name}, ${lowerFirst(short)}` : short;
+  return row.monitor.signal ? `${what}.` : `${what}, ${failures === 1 ? '1 failed check' : `${format.number(failures)} checks in a row`}.`;
+}
+
+// A name stays on one line, also if it has a hyphen in it.
+const SHOWN = 3;
+function groupFact(down) {
+  const rest = down.length - SHOWN;
+  const named = down.slice(0, SHOWN);
+  const joint = (index) => (index === 0 ? '' : index < named.length - 1 || rest > 0 ? ', ' : named.length > 2 ? ', and ' : ' and ');
+  const reasons = new Set(down.map((row) => cause(row).short));
+  return [
+    named.map((row, index) => [joint(index), h('span', { class: 'name' }, row.name)]), rest > 0 ? `, and ${rest} more` : '',
+    // The same reason for all of them is a fact. Otherwise each row tells its own.
+    reasons.size === 1 ? `: ${lowerFirst([...reasons][0])}.` : '.',
+  ];
+}
+
+const TOGETHER = 60_000;
+function groupGuess(down, startOf) {
+  const starts = down.map(startOf);
+  return Math.max(...starts) - Math.min(...starts) <= TOGETHER
+    ? 'They stopped within a minute of each other. A shared server is a possible cause, so check its hosting metrics first.'
+    : 'They stopped at different times, so each may have its own cause. Open a site to see what to check first.';
 }
 
 // What happened so far, step by step.
@@ -179,24 +241,9 @@ function steps(row) {
     monitor.signal ? step(format.since(start), silent ? 'The last signal' : 'The program reported a problem', silent ? `Nothing came after it for ${waitOf(monitor)}` : cause(row).short) : step(format.since(start), 'The first failed check', monitor.last_status_code && monitor.last_status_code !== monitor.expected_status ? `Status ${monitor.last_status_code} instead of ${monitor.expected_status}` : cause(row).short),
     alerted ? step(format.since(alerted), incident.alert_count > 1 ? `${format.plural(incident.alert_count, 'message')} so far` : 'You got a message', trouble() ? 'It has not arrived yet' : incident.alert_count > 1 ? 'The time is the time of the last one' : monitor.signal ? (silent ? `After ${waitOf(monitor)} of silence` : 'It did not end by itself') : `After ${format.plural(threshold(), 'failure')} in a row`)
       : step('No message', connected() ? 'Messages came later' : 'Messages are not connected', 'So nobody heard about it'),
-    taken ? step(format.since(taken), format.sentence(takenBy(incident)), `No more messages until ${monitor.signal ? 'it' : 'the site'} is back`)
+    taken ? step(format.since(taken), format.sentence(takenBy(incident)), 'No reminders until recovery')
       : step(format.since(format.time(monitor.last_checked_at) || start), silent ? 'Still silent' : 'Still down', monitor.signal ? 'Site Checker looks every minute' : `${format.plural(incident.failure_count, 'failed check')} in a row`),
     step(row.busy ? 'Now' : next > 0 ? `In ${format.plural(next, 'second')}` : 'In a moment', monitor.signal ? 'The next look' : 'The next check', `${connected() ? 'You hear at once' : 'The page changes'} when ${monitor.signal ? 'it' : 'the site'} is back`, true));
-}
-
-export async function take(targets, reload = refresh) {
-  const results = await inParallel(targets, (row) => api.acknowledge(row.open_incident.id));
-  const done = targets.filter((_, index) => !results[index].error);
-  await reload();
-  if (!done.length) return say(failure(results[0].error, 'This was not saved. Try again.'));
-  return say(`${onDesktop() ? 'You are on it' : 'Marked'}. No more messages until ${done.length > 1 ? 'the sites are' : done[0].monitor.signal ? 'it is' : 'the site is'} back.`, {
-    label: 'Undo',
-    run: async () => {
-      await inParallel(done, (row) => api.unacknowledge(row.open_incident.id));
-      await reload();
-      say('The reminders go on.');
-    },
-  });
 }
 
 // The last 24 hours in one or two sentences.

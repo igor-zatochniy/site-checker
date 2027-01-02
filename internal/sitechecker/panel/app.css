@@ -245,9 +245,24 @@ summary:hover { color: var(--ink); }
 .hero-recap { flex: 0 1 420px; font-size: 18px; }
 .hero-text .hero-actions { margin-top: 22px; }
 .has-strip { padding-bottom: 0; }
-.timer { font: 600 clamp(72px, 13.4vw, 192px)/0.82 Geologica, sans-serif; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.timer:has(span:empty) { display: none; }
-.timer.is-long { font-size: clamp(56px, 9vw, 128px); }
+
+/* An outage: the facts, the possible causes, and who is on it */
+
+.hero-text > .fact { margin-top: 14px; font-size: 22px; font-weight: 600; line-height: 1.35; }
+.hero-text > .fact + p { margin-top: 6px; }
+.name { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
+.duty { display: flex; gap: 9px; }
+.duty .icon { flex: none; margin-top: 3px; }
+.duty-links { display: flex; flex-wrap: wrap; gap: 0 20px; }
+.button.has-effect { flex-direction: column; gap: 1px; min-height: 60px; line-height: 1.25; }
+.button small { font-size: 14px; font-weight: 400; }
+.hero-actions:has(.has-effect) .button { min-height: 60px; }
+
+/* How long it lasts. A number never stands without its unit. */
+.timer { display: grid; gap: 14px; }
+.timer-label { font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.timer-value { display: flex; align-items: baseline; gap: 0.2em; margin-left: -0.04em; font: 600 clamp(76px, 12vw, 168px)/0.8 Geologica, sans-serif; letter-spacing: -0.06em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timer-value small { margin-left: 0.18em; font-size: 0.27em; letter-spacing: -0.02em; }
 
 /* The top of the page and the banner are one field of colour */
 
@@ -279,7 +294,7 @@ summary:hover { color: var(--ink); }
 .strip-good { fill: #6f7ef5; }
 .strip-empty { fill: var(--quiet-bar); }
 .strip-down { fill: var(--orange); }
-.row-paused .strip-good { fill: var(--quiet-bar); }
+.row-paused .strip-good, .row-unknown .strip-good { fill: var(--quiet-bar); }
 .hero .strip-good, .hero .strip-empty { fill: #8f9bff; }
 .hero-down .strip-good, .hero-down .strip-empty { fill: var(--orange-soft); }
 .hero-down .strip-down { fill: var(--ink); }
@@ -297,7 +312,7 @@ summary:hover { color: var(--ink); }
 
 /* What happened so far */
 
-.story { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 18px 24px; margin-bottom: 34px; }
+.story { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 18px 24px; margin-bottom: 34px; }
 .story li { display: grid; align-content: start; padding-top: 12px; border-top: 4px solid var(--orange); font-size: 15px; color: var(--muted); }
 .story li.is-later { border-color: var(--rule-dark); }
 .story strong { font-size: 16px; color: var(--ink); }
@@ -315,7 +330,7 @@ summary:hover { color: var(--ink); }
 .status { display: inline-flex; align-items: center; gap: 9px; vertical-align: middle; white-space: nowrap; }
 .status-up .icon { color: var(--accent); }
 .status-down, .status-failing { color: var(--orange-text); font-weight: 600; }
-.status-new, .status-paused { color: var(--muted); }
+.status-new, .status-paused, .status-unknown { color: var(--muted); }
 
 /* Sites */
 
@@ -325,9 +340,9 @@ summary:hover { color: var(--ink); }
 .sites thead th { padding-block: 4px; color: var(--muted); font-size: 15px; white-space: nowrap; }
 .sites .c-pick { width: 44px; padding: 0; }
 .sites .c-status { width: 88px; }
-.sites .c-site { width: 33%; overflow-wrap: anywhere; }
+.sites .c-site { width: 32%; overflow-wrap: anywhere; }
 .sites tbody .c-site { font-size: 17px; }
-.sites .c-bars { width: 32%; }
+.sites .c-bars { width: 28%; }
 .sites tbody .row-down > * { background: var(--orange-faint); }
 .row-up .c-answer { white-space: nowrap; }
 .news { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; margin: -5px 0 5px; font-size: 15px; font-weight: 400; color: var(--text); }
@@ -499,6 +514,7 @@ button.client-name:hover { text-decoration: underline; text-underline-offset: 4p
 .facts dd { min-width: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .settings-form { display: grid; gap: 16px; }
 .incident-table th a { color: var(--ink); }
+.i-taken { display: block; }
 
 /* Dialogs and messages */
 
@@ -650,6 +666,14 @@ select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--field); bo
   .choices.is-column { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
+/* Without room for two columns, the time comes right after the name of the site. */
+@media (max-width: 900px) {
+  .hero-row:has(.timer) { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0; }
+  .hero-row:has(.timer) > .hero-text { display: contents; }
+  .hero-row:has(.timer) > .timer { order: 1; margin: 22px 0 10px; }
+  .hero-row:has(.timer) > .hero-text > :not(h1) { order: 2; }
+}
+
 /* On a phone the table turns into a list: name and status, then the bars. */
 @media (max-width: 800px) {
   .top-actions { order: 2; margin-left: auto; min-height: 44px; }
@@ -661,6 +685,10 @@ select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--field); bo
   .strip-label { display: none; }
   .strip-axis { margin-top: -10px; }
   .hero-actions .button { flex: 1 1 auto; }
+  .hero-actions .has-effect { flex-basis: 100%; }
+  .hero-text > .fact { font-size: 20px; }
+  .timer { gap: 10px; }
+  .timer-label { font-size: 18px; }
   .find { flex-basis: 100%; }
   .numbers dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .numbers dd { font-size: 27px; }
@@ -695,7 +723,7 @@ select { min-height: 44px; padding: 0 10px; border: 1.5px solid var(--field); bo
   .i-site { grid-column: 1 / -1; font-size: 17px; }
   .i-start, .i-reason { color: var(--text); }
   .i-span { text-align: right; }
-  .i-alerts { display: none; }
+  .i-alerts, .i-end { display: none; }
 
   .monthly, .monthly tbody { display: block; }
   .monthly thead { display: none; }

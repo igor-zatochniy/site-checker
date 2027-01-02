@@ -131,7 +131,7 @@ func (w telegramWriter) pages(buttons []telegramButton, page int, command string
 	return rows
 }
 
-var siteMarks = map[siteStatus]string{siteDown: "🔴", siteFailing: "🟠", siteTroubled: "🟡", siteChecking: "🔵", siteUp: "🟢", sitePaused: "⏸"}
+var siteMarks = map[siteStatus]string{siteDown: "🔴", siteFailing: "🟠", siteTroubled: "🟡", siteUnknown: "⚪", siteChecking: "🔵", siteUp: "🟢", sitePaused: "⏸"}
 
 func (s *TelegramSender) sitesMenu(ctx context.Context, page int) (telegramCard, error) {
 	now := time.Now().UTC()
@@ -153,7 +153,7 @@ func (s *TelegramSender) sitesMenu(ctx context.Context, page int) (telegramCard,
 		}
 		return status
 	}
-	order := []siteStatus{siteDown, siteFailing, siteTroubled, siteChecking, siteUp, sitePaused}
+	order := []siteStatus{siteDown, siteFailing, siteUnknown, siteTroubled, siteChecking, siteUp, sitePaused}
 	slices.SortFunc(items, func(a, b MonitorOverview) int {
 		return cmp.Or(slices.Index(order, rank(a))-slices.Index(order, rank(b)), cmp.Compare(siteName(a.Monitor.URL), siteName(b.Monitor.URL)))
 	})
@@ -209,9 +209,19 @@ func (w telegramWriter) siteCard(item MonitorOverview, incidents []Incident, thr
 	case siteDown, siteFailing:
 		incident, since := item.OpenIncident, w.time(item.OpenIncident.FirstFailureAt, now)
 		if status == siteDown {
-			lines = append(lines, fmt.Sprintf(w.down, name), w.whySince(monitor.URL, w.failureOf(item), since, incident.FailureCount))
+			lines = append(lines, fmt.Sprintf(w.down, name), w.downSoFar(incident.FirstFailureAt, now)+w.whySince(monitor.URL, w.failureOf(item), since, incident.FailureCount))
+			if who := w.whoTook(*incident, now); who != "" {
+				lines = append(lines, who)
+			}
 		} else {
 			lines = append(lines, fmt.Sprintf(w.missed, name, w.missedChecks(incident.FailureCount)), fmt.Sprintf(w.sinceAll, w.failureOf(item), since))
+		}
+	case siteUnknown:
+		lines = append(lines, fmt.Sprintf(w.unknownSite, name))
+		if monitor.LastCheckedAt.IsZero() {
+			lines = append(lines, w.noChecks)
+		} else {
+			lines = append(lines, fmt.Sprintf(w.noFresh, w.time(monitor.LastCheckedAt, now)))
 		}
 	case siteChecking:
 		if signal != nil && signal.LastAt.IsZero() {

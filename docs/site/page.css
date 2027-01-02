@@ -44,20 +44,26 @@ h2 { font-size: clamp(28px, 3.3vw, 40px); line-height: 1.12; }
 .meanwhile ul { list-style: none; margin-top: 26px; }
 .meanwhile li { padding-block: 15px; border-top: 1px solid var(--rule); color: var(--text); text-wrap: pretty; }
 .meanwhile li strong { display: block; font-weight: 600; color: var(--ink); }
+.meanwhile figure { margin: 0; }
+.meanwhile figcaption { margin-top: 12px; font-size: 16px; color: var(--muted); text-wrap: pretty; }
 .meanwhile img { display: block; width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 12px; }
 .support { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 24px 48px; margin-top: clamp(48px, 7vw, 92px); padding: clamp(28px, 4.4vw, 52px); border-radius: 18px; background: #eceefb; }
 .support p { margin-top: 12px; max-width: 34em; color: var(--text); }
 .support .button { background: var(--blue); color: #fff; }
 .support .button:hover { background: var(--blue-dark); }
-.code { padding-block: clamp(48px, 7vw, 92px) 56px; }
-.code p { margin-top: 12px; max-width: 42em; color: var(--text); }
-.code ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 28px; margin-top: 14px; }
+.code { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 28px clamp(32px, 5vw, 72px); align-items: center; padding-block: clamp(48px, 7vw, 92px) 40px; }
+.code p { margin: 12px 0 26px; max-width: 42em; color: var(--text); }
+.code .button { background: var(--blue); color: #fff; }
+.code .button:hover { background: var(--blue-dark); }
+.code pre { margin: 0; padding: clamp(18px, 2.4vw, 28px); border-radius: 12px; background: var(--ink); color: #e6e9ff; font: 400 14.5px/1.65 ui-monospace, 'Cascadia Code', Consolas, Menlo, monospace; overflow-x: auto; }
+.code .note { color: #a4afff; }
+.code ul { grid-column: 1 / -1; list-style: none; display: flex; flex-wrap: wrap; gap: 4px 28px; padding-top: 18px; border-top: 1px solid var(--rule); }
 .code li a { display: inline-flex; align-items: center; min-height: 44px; }
 
 @media (max-width: 860px) {
   body { font-size: 17px; }
   .wrap { width: min(1160px, 100% - 36px); }
-  .hero, .meanwhile { grid-template-columns: minmax(0, 1fr); }
+  .hero, .meanwhile, .code { grid-template-columns: minmax(0, 1fr); }
   .words { padding-bottom: 0; }
   .words > p { font-size: 18px; }
   .pages { height: clamp(330px, 88vw, 620px); }

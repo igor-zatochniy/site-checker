@@ -1,4 +1,5 @@
 import { h, patch } from './dom.js';
+import { clock } from './format.js';
 import { memory, state, changed, onDesktop } from './store.js';
 
 export const logo = () => h('svg', { width: 26, height: 22, viewBox: '0 0 30 26', 'aria-hidden': 'true', class: 'logo' },
@@ -15,6 +16,8 @@ export const icons = {
   down: () => drawing(20, h('path', { d: 'M10 1.5L19 18H1z', fill: 'currentColor', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linejoin': 'round' }), h('path', { d: 'M10 7.5v5M10 15.2v.2', class: 'icon-cut', 'stroke-width': 2, 'stroke-linecap': 'round' })),
   failing: () => drawing(20, h('path', { d: 'M10 2.2L18.2 17.200H1.800z', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }), stroke('M10 8v4M10 14.600v.1')),
   paused: () => drawing(20, stroke('M7 5v10M13 5v10')),
+  unknown: () => drawing(20, h('circle', { cx: 10, cy: 10, r: 8.6, stroke: 'currentColor', 'stroke-width': 1.8 }), stroke('M7.700 7.800a2.400 2.400 0 1 1 3.300 2.200c-.7.3-1 .8-1 1.500M10 14.300v.1')),
+  person: () => drawing(20, h('circle', { cx: 10, cy: 6.5, r: 3.6, stroke: 'currentColor', 'stroke-width': 1.8 }), stroke('M3.200 17.600c.8-3.400 3.400-5.100 6.800-5.100s6 1.700 6.800 5.100')),
   new: () => drawing(20, h('circle', { cx: 10, cy: 10, r: 8.6, stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-dasharray': '3 3' })),
   close: () => drawing(20, stroke('M4 4l12 12M16 4L4 16')),
   back: () => drawing(18, stroke('M12 4l-6 6 6 6')),
@@ -67,7 +70,7 @@ export function shell(section, content, { banner = null } = {}) {
 function unreachable(banner) {
   if (onDesktop() && banner) return null;
   const text = onDesktop() ? 'Site Checker is closed, so nobody checks your sites. Start it again, and this page goes on by itself.'
-    : `The server does not answer. ${state.overviewAt ? 'You see the last known state; the page' : 'The page'} keeps trying.`;
+    : `The server does not answer. ${state.overviewAt ? `You see how the sites were at ${clock(state.overviewAt)}, not how they are now. The page` : 'The page'} keeps trying.`;
   return h('div', { class: 'notice', role: 'alert' }, h('div', { class: 'wrap' }, text));
 }
 

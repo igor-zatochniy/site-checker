@@ -1,5 +1,5 @@
 import { api } from './api.js';
-import { time } from './format.js';
+import { since, time } from './format.js';
 
 export const QUARTER = 15 * 60_000;
 export const QUARTERS = 96; // in 24 hours
@@ -55,12 +55,15 @@ export const memory = {
 export function statusOf(item) {
   const { monitor, open_incident: incident } = item;
   if (!monitor.enabled) return 'paused';
+  const last = time(monitor.last_checked_at);
+  if (last && incident) return incident.failure_count >= threshold() ? 'down' : 'failing';
+  // Without fresh checks nobody knows how the site is now, so an old good
+  // result must not look like a site that is up.
+  const unseen = last ? roundsMissed(monitor, last) : !monitor.signal;
+  if (unseen && (isLate(monitor) || state.overview?.offline)) return 'unknown';
   // Right after a pause or a settings change, the last result says nothing
   // about the site as it is now.
-  const outdated = !incident && (monitor.last_error || (roundsMissed(monitor, monitor.last_checked_at) && !isLate(monitor)));
-  if (!time(monitor.last_checked_at) || outdated) return 'new';
-  if (!incident) return 'up';
-  return incident.failure_count >= threshold() ? 'down' : 'failing';
+  return !last || monitor.last_error || roundsMissed(monitor, last) ? 'new' : 'up';
 }
 
 export const threshold = () => Math.max(1, state.settings?.alerts.failure_threshold || 3);
@@ -75,12 +78,25 @@ const roundsMissed = (monitor, last) =>
 // On a person's own computer there is no server to talk about.
 export const onDesktop = () => Boolean(state.settings?.desktop);
 
+// An outage that somebody took without a name belongs to this browser if the
+// button was pressed here.
+const TOOK = 'took';
+const KEPT = 50;
+const mark = (incident) => `${incident.id} ${incident.acknowledged_at}`;
+export const tookHere = (incidents) => memory.set(TOOK, [...incidents.map(mark), ...(memory.get(TOOK) || '').split(',')].slice(0, KEPT).join());
+
+// The person who takes care of an outage: a name, "You", or "Somebody".
+export const personOf = (incident) => incident.acknowledged_by || (onDesktop() || (memory.get(TOOK) || '').split(',').includes(mark(incident)) ? 'You' : 'Somebody');
+
 // Who takes care of an outage, in words for the middle of a sentence.
 export function takenBy(incident) {
-  const since = time(incident?.acknowledged_at);
-  if (!since) return '';
-  return incident.acknowledged_by ? `${incident.acknowledged_by} is on it` : onDesktop() ? 'you are on it' : 'somebody is on it';
+  if (!time(incident?.acknowledged_at)) return '';
+  if (incident.acknowledged_by) return `${incident.acknowledged_by} is on it`;
+  return personOf(incident) === 'You' ? 'you are on it' : 'somebody is on it';
 }
+
+// "Igor is on it since 11:20"
+export const takenSince = (incident) => (takenBy(incident) ? `${takenBy(incident)} since ${since(time(incident.acknowledged_at))}` : '');
 
 export const findSite = (id) => state.overview?.items.find((item) => item.monitor.id === id);
 

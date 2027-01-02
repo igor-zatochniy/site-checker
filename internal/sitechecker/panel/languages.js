@@ -80,9 +80,9 @@ export const LANGUAGES = [
       inTotal: (count) => `${t.count(count, 'outage', 'outages')} in total`,
       checksIn: (checks, period) => `${t.count(checks, 'check', 'checks')}, ${period}.`,
       line: (name, span, uptime) => `${name}: down for ${span}, uptime ${uptime}`,
-      reasons: { text: 'Text not found', robot: 'Robot check', status: (code) => `Status ${code}`, timeout: (_, wait) => (wait ? `No answer in ${wait} s` : 'No answer'), domain: 'Domain not found', certificate: 'Certificate problem', refused: 'Connection refused', dropped: 'Connection dropped', redirect: 'Too many redirects', blocked: 'Address not allowed', unknown: 'Request failed' },
+      reasons: { text: 'Text not found', robot: 'Robot check', status: (code) => `Status ${code}`, timeout: (_, wait) => (wait ? `No response within ${wait} s` : 'No response'), domain: 'Domain not found', certificate: 'Certificate problem', refused: 'Connection refused', dropped: 'Connection dropped', redirect: 'Too many redirects', blocked: 'Address not allowed', unknown: 'Request failed' },
       advice: {
-        busy: (name, when, reason) => `Check the hosting limits of ${name}. ${reason} means the server was busy or in maintenance.`,
+        busy: (name, when, reason) => `Check the hosting limits of ${name}. Possible causes of “${reason}” include server load or maintenance.`,
         broken: (name, when, reason) => `Look at the error log of ${name} for what happened ${when}. ${reason} is an error in the site itself.`,
         robot: (name) => `Allow the monitoring in the protection of ${name}, so that the checks see the page.`,
         text: (name, when) => `Look at ${name}: a part of the page was missing ${when}.`,
@@ -121,7 +121,7 @@ export const LANGUAGES = [
     line: (name, span, uptime) => `${name}: не працював ${span}, доступність ${uptime}`,
     reasons: { text: 'Немає потрібного тексту', robot: 'Перевірка на робота', status: (code) => `Статус ${code}`, timeout: (_, wait) => (wait ? `Немає відповіді ${wait} с` : 'Немає відповіді'), domain: 'Домен не знайдено', certificate: 'Проблема із сертифікатом', refused: 'З’єднання відхилено', dropped: 'З’єднання обірвалося', redirect: 'Забагато перенаправлень', blocked: 'Адреса не дозволена', unknown: 'Запит не вдався' },
     advice: {
-      busy: (name, when, reason) => `Перевірити ліміти хостингу для ${name}. ${reason} означає, що сервер був перевантажений або на обслуговуванні.`,
+      busy: (name, when, reason) => `Перевірити ліміти хостингу для ${name}. Можливі причини «${reason}» – навантаження на сервер або його обслуговування.`,
       broken: (name, when, reason) => `Переглянути, що було в журналі помилок ${name} ${when}. ${reason} – це помилка самого сайту.`,
       robot: (name) => `Дозволити моніторинг у захисті ${name}, щоб перевірки бачили сторінку.`,
       text: (name, when) => `Переглянути ${name}: ${when} на сторінці не було частини вмісту.`,
@@ -159,7 +159,7 @@ export const LANGUAGES = [
     line: (name, span, uptime) => `${name}: не работал ${span}, доступность ${uptime}`,
     reasons: { text: 'Нет нужного текста', robot: 'Проверка на робота', status: (code) => `Статус ${code}`, timeout: (_, wait) => (wait ? `Нет ответа ${wait} с` : 'Нет ответа'), domain: 'Домен не найден', certificate: 'Проблема с сертификатом', refused: 'Соединение отклонено', dropped: 'Соединение оборвалось', redirect: 'Слишком много перенаправлений', blocked: 'Адрес не разрешён', unknown: 'Запрос не удался' },
     advice: {
-      busy: (name, when, reason) => `Проверить лимиты хостинга для ${name}. ${reason} означает, что сервер был перегружен или на обслуживании.`,
+      busy: (name, when, reason) => `Проверить лимиты хостинга для ${name}. Возможные причины «${reason}» – нагрузка на сервер или его обслуживание.`,
       broken: (name, when, reason) => `Посмотреть, что было в журнале ошибок ${name} ${when}. ${reason} – это ошибка самого сайта.`,
       robot: (name) => `Разрешить мониторинг в защите ${name}, чтобы проверки видели страницу.`,
       text: (name, when) => `Посмотреть ${name}: ${when} на странице не было части содержимого.`,
@@ -197,7 +197,7 @@ export const LANGUAGES = [
     line: (name, span, uptime) => `${name}: ${span} nicht erreichbar, Verfügbarkeit ${uptime}`,
     reasons: { text: 'Text fehlt', robot: 'Roboterprüfung', status: (code) => `Status ${code}`, timeout: (_, wait) => (wait ? `Keine Antwort in ${wait} s` : 'Keine Antwort'), domain: 'Domain nicht gefunden', certificate: 'Zertifikatsproblem', refused: 'Verbindung abgelehnt', dropped: 'Verbindung abgebrochen', redirect: 'Zu viele Weiterleitungen', blocked: 'Adresse nicht erlaubt', unknown: 'Anfrage fehlgeschlagen' },
     advice: {
-      busy: (name, when, reason) => `Die Hosting-Limits von ${name} prüfen. ${reason} heißt, dass der Server überlastet war oder gewartet wurde.`,
+      busy: (name, when, reason) => `Die Hosting-Limits von ${name} prüfen. Mögliche Ursachen für „${reason}“ sind eine hohe Serverlast oder Wartungsarbeiten.`,
       broken: (name, when, reason) => `Im Fehlerprotokoll von ${name} nachsehen, was ${when} passiert ist. ${reason} ist ein Fehler der Website selbst.`,
       robot: (name) => `Die Überwachung im Schutz von ${name} zulassen, damit die Prüfungen die Seite sehen.`,
       text: (name, when) => `${name} ansehen: ${when} fehlte ein Teil der Seite.`,
@@ -235,7 +235,7 @@ export const LANGUAGES = [
     line: (name, span, uptime) => `${name}: brak działania przez ${span}, dostępność ${uptime}`,
     reasons: { text: 'Brak szukanego tekstu', robot: 'Weryfikacja antybotowa', status: (code) => `Status ${code}`, timeout: (_, wait) => (wait ? `Brak odpowiedzi przez ${wait} s` : 'Brak odpowiedzi'), domain: 'Nie znaleziono domeny', certificate: 'Problem z certyfikatem', refused: 'Połączenie odrzucone', dropped: 'Połączenie przerwane', redirect: 'Zbyt wiele przekierowań', blocked: 'Adres niedozwolony', unknown: 'Zapytanie nie powiodło się' },
     advice: {
-      busy: (name, when, reason) => `Sprawdzić limity hostingu dla ${name}. ${reason} oznacza, że serwer był przeciążony albo trwały na nim prace.`,
+      busy: (name, when, reason) => `Sprawdzić limity hostingu dla ${name}. Możliwe przyczyny „${reason}” to obciążenie serwera albo prace serwisowe.`,
       broken: (name, when, reason) => `Sprawdzić, co było w dzienniku błędów ${name} ${when}. ${reason} to błąd samej strony.`,
       robot: (name) => `Zezwolić na monitoring w zabezpieczeniach ${name}, żeby kontrole widziały stronę.`,
       text: (name, when) => `Obejrzeć ${name}: ${when} na stronie brakowało części treści.`,

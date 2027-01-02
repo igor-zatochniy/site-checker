@@ -11,7 +11,14 @@ import (
 func (r *PostgresMonitorRepository) AcknowledgeIncident(ctx context.Context, id, person string) (Incident, error) {
 	return r.changeOpenIncident(ctx, id, func(tx pgx.Tx, incident Incident, now time.Time) (Incident, error) {
 		if !incident.AcknowledgedAt.IsZero() {
-			return incident, nil
+			if incident.AcknowledgedBy != "" || person == "" {
+				return incident, nil
+			}
+			return scanIncident(tx.QueryRow(ctx, `
+				UPDATE incidents
+				SET acknowledged_by = $2, updated_at = $3::timestamptz
+				WHERE id = $1
+				RETURNING `+incidentColumns, id, person, now))
 		}
 		taken, err := acknowledgeIncidents(ctx, tx, []string{id}, person, now)
 		if err != nil {

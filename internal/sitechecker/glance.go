@@ -54,7 +54,7 @@ func (s *MonitorService) Glance(ctx context.Context) (sitesGlance, error) {
 
 func glanceAt(items []MonitorOverview, failureThreshold int, offline bool, now time.Time) sitesGlance {
 	glance := sitesGlance{down: map[string]downSite{}, up: map[string]bool{}}
-	active, failing := 0, []string{}
+	active, unknown, failing := 0, 0, []string{}
 	for _, item := range items {
 		name := shortSiteName(item.Monitor.URL)
 		switch statusOfSite(item, failureThreshold, now) {
@@ -64,6 +64,8 @@ func glanceAt(items []MonitorOverview, failureThreshold int, offline bool, now t
 			glance.down[item.Monitor.ID] = downSite{name: name, reason: botLanguages[0].failureOf(item), since: item.OpenIncident.FirstFailureAt}
 		case siteFailing:
 			failing = append(failing, name)
+		case siteUnknown:
+			unknown++
 		case siteUp:
 			glance.up[item.Monitor.ID] = true
 		}
@@ -84,6 +86,9 @@ func glanceAt(items []MonitorOverview, failureThreshold int, offline bool, now t
 		glance.mood, glance.text = glanceGood, failing[0]+" missed a check"
 	case len(failing) > 1:
 		glance.mood, glance.text = glanceGood, fmt.Sprintf("%d sites missed a check", len(failing))
+	case unknown > 0:
+		// Right after a computer wakes up, the next checks end this soon.
+		glance.text = "Waiting for fresh checks of " + countOf(unknown, "site")
 	case len(glance.up) == 0:
 		glance.mood, glance.text = glanceGood, "Checking "+countOf(active, "site")
 	case active == 1:

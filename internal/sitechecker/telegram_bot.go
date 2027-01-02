@@ -314,10 +314,8 @@ func (c *telegramConversation) take(ctx context.Context, tap *telegramTap) {
 	w := c.sender.writer()
 	repo, err := c.sender.monitors.acknowledgements()
 	var taken, earlier []Incident
-	person := ""
-	if tap.Message.Chat.Type != "private" {
-		person = tap.From.FirstName // a group wants to know who
-	}
+	person := strings.TrimSpace(tap.From.FirstName)
+	group := tap.Message.Chat.Type != "private" // a group wants to know who
 	sent := time.Unix(tap.Message.Date, 0)
 	if tap.Message.Date == 0 { // Telegram has no date for a very old message
 		sent = time.Now()
@@ -334,9 +332,11 @@ func (c *telegramConversation) take(ctx context.Context, tap *telegramTap) {
 	switch {
 	case len(taken) > 0:
 		c.answerTap(ctx, tap, "")
-		if err := c.sender.show(ctx, w.takenCard(len(taken), person)); err != nil && ctx.Err() == nil {
+		if err := c.sender.show(ctx, w.takenCard(taken, c.sender.namesOf(ctx, taken), group)); err != nil && ctx.Err() == nil {
 			c.logger.Warn("Telegram bot did not answer", "command", telegramCommandTake, "error", err)
 		}
+	case len(earlier) > 0 && !group && earlier[0].AcknowledgedBy == person:
+		c.answerTap(ctx, tap, w.youTook)
 	case len(earlier) > 0:
 		c.answerTap(ctx, tap, fmt.Sprintf(w.taken, cmp.Or(earlier[0].AcknowledgedBy, w.somebody)))
 	default:
@@ -360,15 +360,34 @@ func (c *telegramConversation) removeTakeButton(ctx context.Context, message *te
 	}, nil)
 }
 
-func (w telegramWriter) takenCard(sites int, person string) telegramCard {
+// takenCard stays in the chat: who takes care of which sites, since when, and
+// what happens next.
+func (w telegramWriter) takenCard(taken []Incident, names []string, group bool) telegramCard {
 	who, what := w.youTook, w.untilOne
-	if person != "" {
-		who = fmt.Sprintf(w.personTook, html.EscapeString(person))
+	if person := taken[0].AcknowledgedBy; group {
+		who = fmt.Sprintf(w.personTook, html.EscapeString(cmp.Or(person, w.somebody)))
 	}
-	if sites > 1 {
-		what = w.untilAll
+	if len(taken) > 1 {
+		who, what = who+": "+w.count(len(taken), w.siteForms), w.untilAll
 	}
-	return telegramCard{text: "👍 <b>" + who + "</b>\n" + what, silent: true}
+	card := telegramCard{silent: true, text: "👍 <b>" + who + "</b>\n" + fmt.Sprintf(w.takenAt, w.time(taken[0].AcknowledgedAt, taken[0].AcknowledgedAt)) + " " + what}
+	if len(names) > 0 {
+		card.text += "\n\n" + w.list(names, telegramAlertLength-telegramLength(card.text))
+	}
+	return card
+}
+
+// namesOf returns the names of the sites in the order of the alphabet. An
+// answer without them is better than none.
+func (s *TelegramSender) namesOf(ctx context.Context, incidents []Incident) []string {
+	var names []string
+	for _, incident := range incidents {
+		if monitor, err := s.monitors.Get(ctx, incident.MonitorID); err == nil {
+			names = append(names, html.EscapeString(shortSiteName(monitor.URL)))
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // isOurs keeps the sites private: anyone can find a bot by its name.

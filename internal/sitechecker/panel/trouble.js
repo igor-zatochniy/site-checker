@@ -49,7 +49,7 @@ export function troubles(monitor, now = Date.now()) {
   if (slow) {
     found.push({
       kind: 'slow', short: `Slow since ${format.since(slow)}`, title: `Slow since ${format.since(slow)}`,
-      text: `Most answers take more than ${format.seconds(monitor.slow_after_ms)}. The server is overloaded, or the page became heavy. Start with the hosting panel.`,
+      text: `Most answers take more than ${format.seconds(monitor.slow_after_ms)}. Possible causes include server load or a page that became heavy. Check hosting metrics first.`,
     });
   }
   return found;

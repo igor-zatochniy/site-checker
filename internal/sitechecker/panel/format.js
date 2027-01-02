@@ -72,13 +72,24 @@ export function duration(span) {
   return plural(Math.round(span / DAY), 'day');
 }
 
-// "6:14", "1:02:14", "3 days": how long an outage lasts right now.
+// How long something lasts already. It counts full minutes only, so the words
+// and the running clock never disagree.
+export const soFar = (span) => duration(span - (span % MINUTE));
+
+// "15 min 05 s", "1 h 02 min", "3 days": how long an outage lasts right now.
+// Each number comes with its unit, so nobody takes it for the time of day.
 export function stopwatch(span) {
   const seconds = Math.max(0, Math.floor(span / 1000));
-  if (seconds >= 2 * 86400) return duration(span);
   const pad = (value) => String(value).padStart(2, '0');
   const [hours, minutes, rest] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
-  return hours ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${minutes}:${pad(rest)}`;
+  if (hours >= 48) return [[String(Math.floor(hours / 24)), 'days'], [String(hours % 24), 'h']];
+  if (hours) return [[String(hours), 'h'], [pad(minutes), 'min']];
+  return minutes ? [[String(minutes), 'min'], [pad(rest), 's']] : [[String(rest), 's']];
+}
+
+// "Today, 11:12 to 11:27", "Yesterday, 23:50 to today, 00:10"
+export function stretch(start, end) {
+  return `${moment(start)} to ${startOfDay(start).getTime() === startOfDay(end).getTime() ? clock(end) : moment(end).replace(/^[TY]/, (letter) => letter.toLowerCase())}`;
 }
 
 export function ago(date, now = new Date()) {
@@ -112,7 +123,7 @@ const REASONS = [
   { kind: 'signal', pattern: /^no signal$/, short: () => 'No signal' },
   { kind: 'text', pattern: /^expected text is not on the page/, short: () => 'Text not found' },
   { kind: 'robot', pattern: /^a robot check of the site/, short: () => 'Robot check' },
-  { kind: 'timeout', pattern: /deadline exceeded|timeout|timed out/i, short: (_, wait) => (wait ? `No answer in ${wait} s` : 'No answer') },
+  { kind: 'timeout', pattern: /deadline exceeded|timeout|timed out/i, short: (_, wait) => (wait ? `No response within ${wait} s` : 'No response') },
   { kind: 'domain', pattern: /no such host|server misbehaving|lookup /i, short: () => 'Domain not found' },
   { kind: 'certificate', pattern: /x509|certificate|tls:/i, short: () => 'Certificate problem' },
   { kind: 'refused', pattern: /connection refused/i, short: () => 'Connection refused' },
@@ -144,22 +155,24 @@ function statusKind(status) {
   return 'unexpected';
 }
 
+// A check sees what happened, not why. So each text names possible causes and
+// the first thing to look at, and none of them is a diagnosis.
 const MEANINGS = {
-  signal: 'The program stopped, hangs, or cannot reach Site Checker. See whether it runs, and look into its log.',
+  signal: 'Possible causes include a program that stopped or hangs, or a network that keeps it from Site Checker. See whether it runs, and look into its log.',
   reported: 'The program still runs, and these are its own words. Look into its log for more.',
-  text: 'The site answers, but the text that you wait for is not on the page. It may be empty or show an error to visitors, so open it and look.',
+  text: 'The site answers, but the text that you wait for is not on the page. Visitors may see an empty page or an error, so open it and look.',
   robot: 'The protection of the site, such as Cloudflare, lets only people in, so visitors can probably still open it. Ask the owner to allow the address of Site Checker.',
-  timeout: 'The server is overloaded, or it hangs on a slow page. Start with the hosting panel.',
-  domain: 'The domain has expired, or its DNS records changed. Start with the domain registrar.',
-  certificate: 'The HTTPS certificate has expired or belongs to another domain. Browsers show visitors a warning.',
-  refused: 'The server is on, but the web server on it is not running. Ask the host to restart it.',
-  dropped: 'The server closes the connection halfway. The host can see why in its log.',
-  redirect: 'The page redirects in a circle. Look at recent redirect or HTTPS settings.',
+  timeout: 'Possible causes include server load or a slow page. Check hosting metrics.',
+  domain: 'Possible causes include an expired domain or changed DNS records. Check both at the domain registrar.',
+  certificate: 'Possible causes include an expired certificate or one for another domain. Browsers warn visitors about both, so look at the certificate first.',
+  refused: 'Possible causes include a stopped web server or a firewall. Ask the host to look at both.',
+  dropped: 'The connection ended before the whole answer came. Possible causes include a restart or a limit on the server. Look into its log.',
+  redirect: 'The page went on redirecting and never opened. Possible causes include a recent change of the redirects or of HTTPS. Look at those settings first.',
   blocked: 'The page redirects to an address that Site Checker must not open, such as a private network.',
-  denied: 'The site turned the check away. A firewall or bot protection usually does this, so visitors may still get in.',
-  missing: 'The page was removed or moved. Restore it or add a redirect.',
-  busy: 'The server is overloaded or in maintenance mode. Start with the hosting panel.',
-  broken: 'The site itself has an error. Undo the latest update or look at the error log.',
+  denied: 'The site turned the check away. Possible causes include a firewall or bot protection, so visitors may still get in.',
+  missing: 'Possible causes include a removed or a moved page. Restore it or add a redirect.',
+  busy: 'Possible causes include server load or maintenance. Check hosting metrics.',
+  broken: 'The site answered with an error of its own. Possible causes include a recent update. Look at the error log, and undo the update if the error began with it.',
   unexpected: 'The site answers, but with another status than you expect. Check the page or change the healthy status in Settings.',
   unknown: 'The request failed before the site could answer. The technical text below says more.',
 };

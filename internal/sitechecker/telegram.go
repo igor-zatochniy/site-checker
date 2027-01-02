@@ -228,8 +228,9 @@ func (s *TelegramSender) Send(ctx context.Context, events ...AlertOutboxEvent) e
 		}
 	}
 	writer := s.writer()
+	writer.waiting = s.outagesToTake(ctx, payloads)
 	card := writer.alertCard(payloads)
-	if payloads[0].topic() == alertTopicReminder && s.monitors != nil {
+	if s.monitors != nil {
 		card.text += writer.reminder(payloads, *s.monitors.alertPolicy.Load())
 	}
 	if retry {
@@ -238,6 +239,33 @@ func (s *TelegramSender) Send(ctx context.Context, events ...AlertOutboxEvent) e
 		card.checks = s.latestChecks(ctx, monitorIDs)
 	}
 	return s.show(ctx, card)
+}
+
+// outagesToTake is how many outages "I am on it" takes: those of the message
+// and the earlier ones that nobody took yet. The button says the number before
+// anybody presses it.
+func (s *TelegramSender) outagesToTake(ctx context.Context, payloads []AlertPayload) int {
+	topic := payloads[0].topic()
+	if s.monitors == nil || !s.listens.Load() || topic != alertTopicOutage && topic != alertTopicReminder {
+		return len(payloads)
+	}
+	ctx, cancel := context.WithTimeout(ctx, telegramChecksTimeout)
+	defer cancel()
+	incidents, _, err := s.monitors.ListIncidents(ctx, incidentStatusOpen, 0, telegramStatusPage)
+	if err != nil {
+		return len(payloads)
+	}
+	sites := make(map[string]bool)
+	for _, payload := range payloads {
+		sites[payload.MonitorID] = true
+	}
+	earlier := 0
+	for _, incident := range incidents {
+		if incident.AlertCount > 0 && incident.AcknowledgedAt.IsZero() && !sites[incident.MonitorID] {
+			earlier++
+		}
+	}
+	return len(payloads) + earlier
 }
 
 // latestChecks returns the checks for a picture, oldest first. A message
@@ -374,6 +402,8 @@ type telegramWriter struct {
 	panelURL string
 	// Listens tells that the bot answers its buttons.
 	listens bool
+	// Waiting is how many outages nobody took yet.
+	waiting int
 	// Owner is the name of the client that has the site, if there is one.
 	owner func(siteID string) string
 }
@@ -443,7 +473,11 @@ func (w telegramWriter) alertCard(events []AlertPayload) telegramCard {
 	if w.listens {
 		site := !isSignal(events[0].URL)
 		if events[0].topic() != alertTopicRecovery {
-			card.actions = append(card.actions, telegramButton{Text: w.take, CallbackData: telegramCommandTake})
+			take := telegramButton{Text: w.take, CallbackData: telegramCommandTake}
+			if outages := max(w.waiting, len(events)); outages > 1 {
+				take.Text += ": " + w.count(outages, w.siteForms)
+			}
+			card.actions = append(card.actions, take)
 			if single && site {
 				card.actions = append(card.actions, telegramButton{Text: w.check, CallbackData: strings.Join([]string{telegramCommandCheck, events[0].MonitorID, telegramNewMessage}, ":")})
 			}
@@ -471,13 +505,17 @@ func (w telegramWriter) siteAlert(payload AlertPayload) telegramCard {
 	if payload.topic() == alertTopicRecovery {
 		link = w.history
 		card.banner = telegramBannerUp
-		card.text = fmt.Sprintf(w.back, name) + "\n" + fmt.Sprintf(w.wasDown, w.duration(payload.ResolvedAt.Sub(payload.StartedAt)), w.time(payload.StartedAt, payload.ResolvedAt))
+		card.text = fmt.Sprintf(w.back, name) + "\n" + fmt.Sprintf(w.wasDown, w.duration(payload.ResolvedAt.Sub(payload.StartedAt)), w.time(payload.StartedAt, payload.ResolvedAt), w.time(payload.ResolvedAt, payload.ResolvedAt))
 	} else {
 		card.banner, card.text = telegramBannerDown, fmt.Sprintf(w.down, name)
 		if payload.topic() == alertTopicReminder {
 			card.banner, card.text = telegramBannerStillDown, fmt.Sprintf(w.stillDown, name)
 		}
-		card.text += "\n" + w.whySince(payload.URL, w.reason(payload.Error, payload.StatusCode), w.time(payload.StartedAt, payload.CheckedAt), payload.ConsecutiveFailures)
+		card.text += "\n"
+		if payload.topic() == alertTopicReminder {
+			card.text += w.downSoFar(payload.StartedAt, payload.CheckedAt)
+		}
+		card.text += w.whySince(payload.URL, w.reason(payload.Error, payload.StatusCode), w.time(payload.StartedAt, payload.CheckedAt), payload.ConsecutiveFailures)
 		if payload.Error == errRobotCheck {
 			card.text += "\n" + w.robot
 		}
@@ -495,6 +533,15 @@ func (w telegramWriter) siteAlert(payload AlertPayload) telegramCard {
 		card.addLink(w.site, payload.URL)
 	}
 	return card
+}
+
+// downSoFar says how long an outage lasts already. An outage without a
+// duration, such as one from an older version, goes without it.
+func (w telegramWriter) downSoFar(start, now time.Time) string {
+	if start.IsZero() || now.Sub(start) < time.Minute {
+		return ""
+	}
+	return fmt.Sprintf(w.downFor, w.duration(now.Sub(start).Truncate(time.Minute))) + " "
 }
 
 // groupAlert tells about several sites at once.
@@ -544,12 +591,27 @@ func (w telegramWriter) groupAlert(events []AlertPayload) telegramCard {
 		if events[0].topic() == alertTopicReminder {
 			card.banner, card.text = telegramBannerStillDown, w.manyStillDown(len(events))+"\n"
 		}
-		if same {
+		// The time is that of the first outage. If the others began later, the
+		// message says so.
+		together := last.Sub(first) <= alertGatherTime
+		reminds := events[0].topic() == alertTopicReminder
+		switch {
+		case same && together:
+			if reminds {
+				card.text += w.downSoFar(first, now)
+			}
 			card.text += fmt.Sprintf(w.sinceAll, details[0], since)
-		} else {
-			card.text += fmt.Sprintf(w.sinceFirst, since)
+		default:
+			if same {
+				card.text += details[0] + ". "
+			}
+			if reminds && now.Sub(first) >= time.Minute {
+				card.text += fmt.Sprintf(w.firstDownFor, w.duration(now.Sub(first).Truncate(time.Minute)), since)
+			} else {
+				card.text += fmt.Sprintf(w.sinceFirst, since)
+			}
 		}
-		if events[0].topic() == alertTopicOutage && last.Sub(first) <= alertGatherTime {
+		if !reminds && together {
 			card.text += " " + w.oneServer
 		}
 	}
@@ -567,7 +629,7 @@ func (w telegramWriter) groupAlert(events []AlertPayload) telegramCard {
 			lines[index] += ": " + lowerFirst(details[index])
 		}
 	}
-	card.text += "\n\n" + w.list(lines, telegramStatusLength-telegramLength(card.text))
+	card.text += "\n\n" + w.list(lines, telegramAlertLength-telegramLength(card.text))
 	return card
 }
 
@@ -590,16 +652,27 @@ func (w telegramWriter) list(lines []string, room int) string {
 	return list
 }
 
-// reminder tells a person at night how long it stays quiet.
+// reminder tells a person at night how long it stays quiet, and what makes it
+// quiet until the end of the outage.
 func (w telegramWriter) reminder(events []AlertPayload, policy AlertPolicy) string {
-	if policy.Cooldown == 0 {
+	topic := events[0].topic()
+	if policy.Cooldown == 0 || topic != alertTopicOutage && topic != alertTopicReminder {
 		return ""
 	}
-	sent := events[0].AlertNumber
+	sent, text := events[0].AlertNumber, ""
 	for _, event := range events {
 		sent = min(sent, event.AlertNumber)
 	}
-	return "\n" + fmt.Sprintf(w.nextReminder, w.duration(policy.reminderPause(sent)))
+	if topic == alertTopicReminder {
+		text = "\n" + fmt.Sprintf(w.nextReminder, w.duration(policy.reminderPause(sent)))
+	}
+	if !w.listens {
+		return text
+	}
+	if outages := max(w.waiting, len(events)); outages > 1 {
+		return text + "\n" + w.takeStopsAll(outages)
+	}
+	return text + "\n" + w.takeStops
 }
 
 // addLink makes a button. Telegram refuses buttons that lead into a private

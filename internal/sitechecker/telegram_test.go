@@ -201,7 +201,7 @@ func TestTelegramAlertCard(t *testing.T) {
 		"first failure": {failure, "https://status.example.com", telegramCard{
 			banner: telegramBannerDown,
 			text: "🔴 <b>kvitka-shop.example/?a=1&amp;b=&lt;2&gt; is down</b>\n" +
-				`No answer since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 3 checks in a row.`,
+				`No response since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 3 checks in a row.`,
 			buttons: []telegramButton{
 				{Text: "See what happened", URL: "https://status.example.com/sites/mon_1", Style: telegramStyleMain},
 				{Text: "Open the site", URL: "https://kvitka-shop.example/?a=1&b=<2>"},
@@ -210,19 +210,19 @@ func TestTelegramAlertCard(t *testing.T) {
 		"repeated failure in a private network": {repeated, "http://localhost:8080", telegramCard{
 			banner: telegramBannerStillDown,
 			text: "🔴 <b>192.168.1.20 is still down</b>\n" +
-				`Status 503 since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 13 checks in a row.` + "\n" +
+				`Down for 2 minutes. Status 503 since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>, 13 checks in a row.` + "\n" +
 				`<a href="http://localhost:8080/sites/mon_1">See what happened</a>`,
 		}},
 		"recovery": {recovery, "", telegramCard{
 			banner: telegramBannerUp,
 			text: "🟢 <b>kvitka-shop.example is back up</b>\n" +
-				`It was down for 44 minutes, since <tg-time unix="1798184460" format="t">07:41 UTC</tg-time>.`,
+				`It was down for 44 minutes, from <tg-time unix="1798184460" format="t">07:41 UTC</tg-time> to <tg-time unix="1798187100" format="t">08:25 UTC</tg-time>.`,
 			buttons: []telegramButton{site},
 		}},
 		"long recovery": {long, "", telegramCard{
 			banner: telegramBannerUp,
 			text: "🟢 <b>kvitka-shop.example is back up</b>\n" +
-				`It was down for 26 h 5 min, since <tg-time unix="1798184460" format="Dt">25 December, 07:41 UTC</tg-time>.`,
+				`It was down for 26 h 5 min, from <tg-time unix="1798184460" format="Dt">25 December, 07:41 UTC</tg-time> to <tg-time unix="1798278360" format="t">09:46 UTC</tg-time>.`,
 			buttons: []telegramButton{site},
 		}},
 	} {
@@ -260,11 +260,13 @@ func TestTelegramGroupCard(t *testing.T) {
 		text   string
 	}{
 		"one server": {[]AlertPayload{event("shop", 30*time.Second, nil), event("cafe", 0, nil)}, telegramBannerDown,
-			"🔴 <b>2 sites are down</b>\nNo answer since " + since + ". They stopped within a minute of each other, which usually means one server.\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
+			"🔴 <b>2 sites are down</b>\nNo response since " + since + ". They stopped within a minute of each other. A shared server is a possible cause.\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
 		"different reasons": {[]AlertPayload{event("shop", 4*time.Minute, busy), event("cafe", 0, nil)}, telegramBannerDown,
-			"🔴 <b>2 sites are down</b>\nThe first one since " + since + ".\n\n<blockquote>cafe.example: no answer\nshop.example: status 503</blockquote>"},
+			"🔴 <b>2 sites are down</b>\nThe first one since " + since + ".\n\n<blockquote>cafe.example: no response\nshop.example: status 503</blockquote>"},
 		"reminder": {[]AlertPayload{event("shop", 0, reminder), event("cafe", 0, reminder)}, telegramBannerStillDown,
-			"🔴 <b>2 sites are still down</b>\nNo answer since " + since + ".\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
+			"🔴 <b>2 sites are still down</b>\nDown for 2 minutes. No response since " + since + ".\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
+		"a longer reminder": {[]AlertPayload{event("shop", 20*time.Minute, reminder), event("cafe", 0, reminder)}, telegramBannerStillDown,
+			"🔴 <b>2 sites are still down</b>\nNo response. The first one has been down for 22 minutes, since " + since + ".\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
 		"back together": {[]AlertPayload{event("shop", 0, back(44*time.Minute)), event("cafe", 0, back(44*time.Minute))}, telegramBannerUp,
 			"🟢 <b>2 sites are back up</b>\nThey were down for 44 minutes, since " + since + ".\n\n<blockquote>cafe.example\nshop.example</blockquote>"},
 		"back one by one": {[]AlertPayload{event("shop", 0, back(45*time.Minute)), event("cafe", 0, back(44*time.Minute))}, telegramBannerUp,
@@ -310,11 +312,75 @@ func TestTelegramSenderTellsAboutTheNextReminder(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(message.Text, "is still down") || !strings.HasSuffix(message.Text, "\nThe next reminder comes in 40 minutes.") {
+	if !strings.Contains(message.Text, "is still down") || !strings.HasSuffix(message.Text, "\nThe next reminder comes in 40 minutes.\n“I am on it” stops reminders until recovery.") {
 		t.Fatalf("text = %q", message.Text)
 	}
 	if rows := message.ReplyMarkup.Rows; len(rows) != 4 || rows[0][0] != (telegramButton{Text: "I am on it", CallbackData: telegramCommandTake, Style: telegramStyleMain}) || rows[1][0].Text != "Check now" || rows[2][0].Text != "Note for the client" || rows[3][0].Text != "See what happened" || rows[3][0].Style != "" {
 		t.Fatalf("buttons = %+v", rows)
+	}
+}
+
+// Whoever presses "I am on it" knows beforehand how many outages it takes, also
+// those that an earlier message told about.
+func TestTelegramSaysWhatTheButtonTakes(t *testing.T) {
+	var message telegramMessage
+	sender := newTestTelegramSender(t, func(w http.ResponseWriter, r *http.Request) {
+		message = telegramMessage{}
+		if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+			t.Error(err)
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
+	})
+	_, handler := newPanelTestServer(t, "")
+	policy := AlertPolicy{Enabled: true, Channels: []string{alertChannelTelegram}, FailureThreshold: 1, Cooldown: time.Hour}
+	handler.service.SetAlertPolicy(policy)
+	sender.monitors = handler.service
+	sender.listens.Store(true)
+	repo := handler.service.repo.(*InMemoryMonitorRepository)
+	var events []AlertOutboxEvent
+	for _, name := range []string{"a", "b", "c"} {
+		monitor, err := repo.Create(t.Context(), MonitorInput{URL: "https://" + name + ".example/", IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		addTestCheck(t, t.Context(), repo, monitor, false, 20, policy)
+		events = append(events, AlertOutboxEvent{MonitorID: monitor.ID, AttemptCount: 2, Payload: AlertPayload{
+			EventType: alertEventIncidentFailure, MonitorID: monitor.ID, URL: monitor.URL, Error: "timeout", ConsecutiveFailures: 1, AlertNumber: 1, StartedAt: time.Now(), CheckedAt: time.Now(),
+		}})
+	}
+	send := func(events ...AlertOutboxEvent) (button, text string) {
+		t.Helper()
+		if err := sender.Send(t.Context(), events...); err != nil {
+			t.Fatal(err)
+		}
+		return message.ReplyMarkup.Rows[0][0].Text, message.Text
+	}
+
+	const all = "\n“I am on it” stops reminders about all 3 sites that are down until recovery."
+	if button, text := send(events...); button != "I am on it: 3 sites" || !strings.HasSuffix(text, all) {
+		t.Errorf("three outages: %q, %q", button, text)
+	}
+	if button, text := send(events[2]); button != "I am on it: 3 sites" || !strings.HasSuffix(text, all) {
+		t.Errorf("the third outage: %q, %q", button, text)
+	}
+	open, _, err := repo.ListIncidents(t.Context(), incidentStatusOpen, 0, 10)
+	if err != nil || len(open) != 3 {
+		t.Fatalf("open = %+v, %v", open, err)
+	}
+	for _, incident := range open {
+		if incident.MonitorID != events[2].MonitorID {
+			if _, err := repo.AcknowledgeIncident(t.Context(), incident.ID, "Olena"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if button, text := send(events[2]); button != "I am on it" || !strings.HasSuffix(text, "\n“I am on it” stops reminders until recovery.") {
+		t.Errorf("the only free outage: %q, %q", button, text)
+	}
+	policy.Cooldown = 0
+	handler.service.SetAlertPolicy(policy)
+	if _, text := send(events[2]); strings.Contains(text, "reminders") {
+		t.Errorf("there are no reminders to stop: %q", text)
 	}
 }
 

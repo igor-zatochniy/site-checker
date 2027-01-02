@@ -161,12 +161,13 @@ async function remove(client) {
 
 export function summary(sites) {
   const count = (status) => sites.filter((row) => row.status === status).length;
-  const [down, failing, fresh, paused] = ['down', 'failing', 'new', 'paused'].map(count);
+  const [down, failing, unknown, fresh, paused] = ['down', 'failing', 'unknown', 'new', 'paused'].map(count);
   const of = (number) => (sites.length === 1 ? '' : `${number} of ${sites.length} `);
   const capital = (text) => (sites.length === 1 ? format.sentence(text).replace(/\.$/, '') : text);
   if (!sites.length) return null;
   const [status, text] = down ? ['down', `${of(down)}down`]
     : failing ? ['failing', `${of(failing)}failing`]
+      : unknown ? ['unknown', `${of(unknown)}unknown`]
       : paused === sites.length ? ['paused', sites.length === 1 ? 'paused' : `All ${paused} paused`]
         : fresh ? ['new', `${of(fresh)}checking`]
           : ['up', sites.length === 1 ? 'up' : paused ? `${sites.length - paused} up, ${paused} paused` : `All ${sites.length} up`];

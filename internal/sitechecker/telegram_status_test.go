@@ -36,10 +36,18 @@ func TestTelegramStatusCard(t *testing.T) {
 	late := func(item *MonitorOverview) {
 		item.Monitor.LastCheckedAt, item.Monitor.UpdatedAt = now.Add(-time.Hour), now.Add(-time.Hour)
 	}
+	never := func(item *MonitorOverview) { late(item); fresh(item) }
+	taken := func(person string) func(*MonitorOverview) {
+		return func(item *MonitorOverview) {
+			broken(9, "unexpected status 503")(item)
+			item.Monitor.LastStatusCode, item.OpenIncident.AcknowledgedAt, item.OpenIncident.AcknowledgedBy = 503, now.Add(-4*time.Minute), person
+		}
+	}
 	domainEnds := func(item *MonitorOverview) { item.Monitor.DomainExpiresAt = now.Add(daysOf(12)) }
 	certificateEnds := func(item *MonitorOverview) { item.Monitor.CertificateExpiresAt = now.Add(47 * time.Hour) }
 	slow := func(item *MonitorOverview) { item.Monitor.SlowSince = now.Add(-9 * time.Minute) }
 	const since = `<tg-time unix="1798293060" format="t">13:51 UTC</tg-time>`
+	const minutesAgo = `<tg-time unix="1798293360" format="t">13:56 UTC</tg-time>`
 
 	for name, test := range map[string]struct {
 		items  []MonitorOverview
@@ -50,17 +58,24 @@ func TestTelegramStatusCard(t *testing.T) {
 		"one site": {[]MonitorOverview{site("a.example", 1312, nil)}, telegramBannerAllUp,
 			"🟢 <b>a.example is up</b>\nIt answered in 1,312 ms. 1,200 checks in the last 7 days, none failed."},
 		"one site down": {[]MonitorOverview{site("a.example", 0, broken(9, "context deadline exceeded"))}, telegramBannerDown,
-			"🔴 <b>a.example is down</b>\nNo answer since " + since + ", 9 checks in a row."},
+			"🔴 <b>a.example is down</b>\nDown for 9 minutes. No response since " + since + ", 9 checks in a row."},
+		"somebody is on it": {[]MonitorOverview{site("a.example", 0, taken("Olena <3"))}, telegramBannerDown,
+			"🔴 <b>a.example is down</b>\nDown for 9 minutes. Status 503 since " + since + ", 9 checks in a row.\nOlena &lt;3 is on it since " + minutesAgo + "."},
+		"two of them taken": {[]MonitorOverview{site("a.example", 0, taken("Olena")), site("b.example", 0, taken("")), site("c.example", 0, broken(3, "timeout"))}, telegramBannerDown,
+			"🔴 <b>3 of 3 sites are down</b>\n\n🔴 a.example: status 503 since " + since + ", Olena is on it\n🔴 b.example: status 503 since " + since + ", somebody is on it\n🔴 c.example: no response since " + since},
+		"no fresh checks of one": {[]MonitorOverview{site("a.example", 90, late), site("b.example", 312, nil), site("new.example", 0, never)}, "",
+			"⚪ <b>Status unknown: 2 sites</b>\n\n⚪ a.example: unknown, last checked at <tg-time unix=\"1798290000\" format=\"t\">13:00 UTC</tg-time>\n⚪ new.example: unknown, no checks yet" +
+				"\n\n<blockquote expandable>🟢 b.example: 100% up, 312 ms</blockquote>"},
 		"all up": {[]MonitorOverview{site("b.example", 90, nil), site("a.example", 312, nil), site("c.example", 0, paused), site("d.example", 0, fresh)}, telegramBannerAllUp,
 			"🟢 <b>All 2 sites are up</b>\n2,400 checks in the last 7 days, none failed.\n\n" +
 				"<blockquote expandable>🔵 d.example: checking\n🟢 a.example: 100% up, 312 ms\n🟢 b.example: 100% up, 90 ms\n⏸ c.example: paused</blockquote>"},
 		"two down": {[]MonitorOverview{site("up.example", 312, nil), site("b.example", 0, broken(3, "no such host")), site("a.example", 0, broken(4, "timeout")), site("f.example", 0, broken(1, "EOF"))}, telegramBannerDown,
-			"🔴 <b>2 of 4 sites are down</b>\n\n🔴 a.example: no answer since " + since + "\n🔴 b.example: domain not found since " + since +
+			"🔴 <b>2 of 4 sites are down</b>\n\n🔴 a.example: no response since " + since + "\n🔴 b.example: domain not found since " + since +
 				"\n🟠 f.example: missed a check, connection dropped\n\n<blockquote expandable>🟢 up.example: 100% up, 312 ms</blockquote>"},
 		"a glitch": {[]MonitorOverview{site("a.example", 0, broken(1, "timeout"))}, telegramBannerFailing,
 			"🟠 <b>a.example missed a check</b>\nIt may be a short glitch. A site counts as down after 3 failures in a row."},
 		"one of three down": {[]MonitorOverview{site("up.example", 312, nil), site("f.example", 0, broken(1, "EOF")), site("a.example", 0, broken(4, "timeout"))}, telegramBannerDown,
-			"🔴 <b>a.example is down</b>\nNo answer since " + since + ", 4 checks in a row.\n\n🟠 f.example: missed a check, connection dropped" +
+			"🔴 <b>a.example is down</b>\nDown for 9 minutes. No response since " + since + ", 4 checks in a row.\n\n🟠 f.example: missed a check, connection dropped" +
 				"\n\n<blockquote expandable>🟢 up.example: 100% up, 312 ms</blockquote>"},
 		"a glitch among two": {[]MonitorOverview{site("up.example", 312, nil), site("f.example", 0, broken(2, "EOF"))}, telegramBannerFailing,
 			"🟠 <b>f.example missed 2 checks</b>\nIt may be a short glitch. A site counts as down after 3 failures in a row." +

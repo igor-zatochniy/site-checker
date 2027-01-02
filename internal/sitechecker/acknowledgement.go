@@ -3,10 +3,16 @@ package sitechecker
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
+
+const longestPersonName = 60
 
 var (
 	ErrIncidentNotFound = errors.New("incident not found")
@@ -18,6 +24,8 @@ var (
 // AcknowledgementRepository remembers who takes care of an outage. People get
 // no more reminders about it, only the message that the site is back.
 type AcknowledgementRepository interface {
+	// AcknowledgeIncident keeps the first person and the first moment. Only a
+	// name that nobody gave at that moment can follow later.
 	AcknowledgeIncident(ctx context.Context, id, person string) (Incident, error)
 	// UnacknowledgeIncident takes it back, and the reminders go on.
 	UnacknowledgeIncident(ctx context.Context, id string) (Incident, error)
@@ -53,8 +61,15 @@ func (r *InMemoryMonitorRepository) AcknowledgeIncident(_ context.Context, id, p
 	r.store.mu.Lock()
 	defer r.store.mu.Unlock()
 	incident, err := r.store.openIncidentLocked(id)
-	if err != nil || !incident.AcknowledgedAt.IsZero() {
+	if err != nil {
 		return incident, err
+	}
+	if !incident.AcknowledgedAt.IsZero() {
+		if incident.AcknowledgedBy == "" && person != "" {
+			incident.AcknowledgedBy, incident.UpdatedAt = person, time.Now().UTC()
+			r.store.incidents[id] = incident
+		}
+		return incident, nil
 	}
 	return r.store.acknowledgeLocked(incident, person, time.Now().UTC()), nil
 }
@@ -111,6 +126,22 @@ func (s *MonitorService) acknowledgements() (AcknowledgementRepository, error) {
 	return repo, nil
 }
 
+// personIn reads the name of whoever takes care of an incident. It may be
+// left out, and so may the whole body.
+func personIn(r *http.Request) (string, error) {
+	var input struct {
+		AcknowledgedBy string `json:"acknowledged_by"`
+	}
+	if err := decodeJSON(r, &input); err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	person := strings.TrimSpace(input.AcknowledgedBy)
+	if utf8.RuneCountInString(person) > longestPersonName || strings.ContainsFunc(person, unicode.IsControl) {
+		return "", errors.New("acknowledged_by must have up to 60 characters in one line")
+	}
+	return person, nil
+}
+
 func (h *APIHandler) acknowledgeIncident(w http.ResponseWriter, r *http.Request) {
 	repo, err := h.service.acknowledgements()
 	if err != nil {
@@ -121,7 +152,12 @@ func (h *APIHandler) acknowledgeIncident(w http.ResponseWriter, r *http.Request)
 	if id := r.PathValue("id"); r.Method == http.MethodDelete {
 		incident, err = repo.UnacknowledgeIncident(r.Context(), id)
 	} else {
-		incident, err = repo.AcknowledgeIncident(r.Context(), id, "")
+		person, inputErr := personIn(r)
+		if inputErr != nil {
+			writeAPIError(w, http.StatusBadRequest, "invalid_json", inputErr.Error())
+			return
+		}
+		incident, err = repo.AcknowledgeIncident(r.Context(), id, person)
 	}
 	if err != nil {
 		h.writeStoreError(w, r, err)

@@ -82,9 +82,9 @@ func TestBotSpeaksUkrainian(t *testing.T) {
 		"a client called like the site": {[]AlertPayload{down("same", "https://www.example.com/", nil)},
 			"🔴 <b>www.example.com не працює</b>\nНемає відповіді з " + since + ", 3 перевірки поспіль."},
 		"two sites of a client": {[]AlertPayload{down("shop", shop, nil), down("blog", blog, nil)},
-			"🔴 <b>2 сайти не працюють</b>\nНемає відповіді з " + since + ". Вони зупинилися майже одночасно. Зазвичай це означає, що в них один сервер.\nКлієнт: Demo Shop.\n\n<blockquote>blog.shop.test\nshop.test</blockquote>"},
+			"🔴 <b>2 сайти не працюють</b>\nНемає відповіді з " + since + ". Вони зупинилися майже одночасно. Можлива причина – спільний сервер.\nКлієнт: Demo Shop.\n\n<blockquote>blog.shop.test\nshop.test</blockquote>"},
 		"sites of two clients": {[]AlertPayload{down("shop", shop, nil), down("alps", alps, status)},
-			"🔴 <b>2 сайти не працюють</b>\nПерший не працює з " + since + ". Вони зупинилися майже одночасно. Зазвичай це означає, що в них один сервер.\n\n" +
+			"🔴 <b>2 сайти не працюють</b>\nПерший не працює з " + since + ". Вони зупинилися майже одночасно. Можлива причина – спільний сервер.\n\n" +
 				"<blockquote>shop.test (Demo Shop): немає відповіді\nwww.alps.example (Alps &amp; Co): статус 503</blockquote>"},
 		"five back": {slices.Repeat([]AlertPayload{down("", shop, func(payload *AlertPayload) {
 			payload.EventType, payload.ResolvedAt = alertEventIncidentRecovery, now

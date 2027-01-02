@@ -99,10 +99,10 @@ var wordsOfReports = map[string]*reportWords{
 		outageList: "Outages", moreOutages: "Shorter outages that are not on this list: %s.", notOver: "not over yet",
 		zone: "Time zone: %s.",
 		reasons: map[string]string{
-			"Text not found": "Text not found", "Robot check": "Robot check", reasonNoAnswer: "No answer", reasonNoSignal: "No signal", "Domain not found": "Domain not found", "Certificate problem": "Certificate problem",
+			"Text not found": "Text not found", "Robot check": "Robot check", reasonNoAnswer: "No response", reasonNoSignal: "No signal", "Domain not found": "Domain not found", "Certificate problem": "Certificate problem",
 			"Connection refused": "Connection refused", "Connection dropped": "Connection dropped", "Too many redirects": "Too many redirects", reasonUnknown: "Request failed",
 		},
-		noAnswerIn: "No answer in %d s", status: "Status %d",
+		noAnswerIn: "No response within %d s", status: "Status %d",
 		milliseconds: "%s ms", seconds: "%s s", minutes: "%d min", hours: "%d h", hoursMinutes: "%d h %d min",
 		signature: "Checked with Site Checker",
 	},

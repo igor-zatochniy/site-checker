@@ -46,22 +46,25 @@
       </main>
     </div>
 
-    <section class="wrap part meanwhile">
+    <section class="wrap part meanwhile" aria-labelledby="meanwhile">
       <div>
-        <h2>While the month goes on</h2>
+        <h2 id="meanwhile">While the month goes on</h2>
         <ul>
           <li><strong>A message in Telegram when the site is down</strong>Before it raises the alarm, it checks the site again, from other countries too.</li>
           <li><strong>A reminder about the certificate and the domain</strong>In good time, while there is no hurry to renew them.</li>
           <li><strong>From the first day of an audit</strong>When the audit is ready, the first report already has its history.</li>
         </ul>
       </div>
-      <img src="../panel.webp" width="1280" height="1049" alt="The panel of Site Checker: one site does not answer, the rest are up" loading="lazy">
+      <figure>
+        <img src="../panel.webp" width="1280" height="1049" alt="The panel of Site Checker: kvitka-shop.example has been down for 15 minutes and 5 seconds, the other seven sites are up" loading="lazy">
+        <figcaption>The panel during an outage: how long it lasts, what is known for sure, what to check, and who is on it.</figcaption>
+      </figure>
     </section>
 
-    <section class="wrap">
+    <section class="wrap" aria-labelledby="support">
       <div class="support">
         <div>
-          <h2>Monthly support for your website</h2>
+          <h2 id="support">Monthly support for your website</h2>
           <p>I watch the site, make the fixes that we agree on, and send this report on the 1st. Write to me with the address of the site, and the first week of checks is free.</p>
         </div>
         <a class="button" href="https://t.me/zatochniy?text=Hi%21%20I%20am%20interested%20in%20monthly%20support%20for%20my%20website%3A%20">Write on Telegram</a>
@@ -69,12 +72,32 @@
     </section>
 
     <footer class="wrap code">
-      <h2>For developers</h2>
-      <p>The program is written in Go, and the code is open. It runs on Windows or on a server of your own and has a REST API. The shop in the sample report is made up.</p>
+      <div>
+        <h2>For developers</h2>
+        <p>The program is written in Go, and the code is open. The panel opens on a Windows computer or on a server of your own, and the REST API can do everything that the panel does. The shop in the sample report is made up.</p>
+        <a class="button" href="../api/">API docs</a>
+      </div>
+        <pre tabindex="0" aria-label="An example of the API"><code><span class="note"># Add a site</span>
+curl -X POST https://monitor.example/api/v1/monitors \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"url": "https://shop.example", "interval_seconds": 60,
+       "timeout_seconds": 5, "expected_status": 200}'
+
+<span class="note"># What is down now, and who is on it</span>
+curl -H "X-API-Key: $API_KEY" \
+  "https://monitor.example/api/v1/incidents?status=open"
+
+{"items": [{
+  "status": "open",
+  "first_failure_at": "2026-12-26T09:12:00Z",
+  "last_error": "context deadline exceeded",
+  "failure_count": 15,
+  "acknowledged_at": "2026-12-26T09:20:41Z",
+  "acknowledged_by": "Olena"
+}], "total": 1}</code></pre>
       <ul>
         <li><a href="https://github.com/igor-zatochniy/site-checker">GitHub</a></li>
-        <li><a href="https://github.com/igor-zatochniy/site-checker/releases/latest">Download</a></li>
-        <li><a href="../api/">API docs</a></li>
+        <li><a href="https://github.com/igor-zatochniy/site-checker/releases/latest">Download for Windows or a server</a></li>
         <li><a href="https://igor-zatochniy.github.io/portfolio/">Made by Igor Zatochniy</a></li>
       </ul>
     </footer>

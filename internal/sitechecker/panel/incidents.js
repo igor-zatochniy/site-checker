@@ -1,7 +1,7 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { state, changed, findSite, takenBy, threshold } from './store.js';
+import { state, changed, findSite, personOf, threshold } from './store.js';
 import { icons, shell } from './parts.js';
 import { connected, openAlerts, rule } from './alerts.js';
 
@@ -26,6 +26,15 @@ const show = (status) => {
   load();
 };
 
+// The day of the end stands there only if it is another one.
+const ended = (start, end) => (format.startOfDay(start).getTime() === format.startOfDay(end).getTime() ? format.clock(end) : format.moment(end));
+
+// Who took care of it, also long after it is over.
+export function taken(incident) {
+  const since = format.time(incident.acknowledged_at);
+  return since ? `${personOf(incident)} took it at ${format.since(since, format.time(incident.first_failure_at))}` : '';
+}
+
 function row(incident) {
   const site = findSite(incident.monitor_id);
   const name = site ? format.siteName(site.monitor.url) : 'Deleted site';
@@ -33,10 +42,11 @@ function row(incident) {
   const glitch = end && incident.failure_count < threshold();
   return h('tr', { role: 'row', key: incident.id, class: end ? null : 'is-bad' },
     h('th', { scope: 'row', role: 'rowheader', class: 'i-site' }, h('a', { href: `/sites/${incident.monitor_id}` }, name)),
-    h('td', { role: 'cell', class: 'i-start' }, format.moment(start)),
-    h('td', { role: 'cell', class: 'i-span' }, end ? format.sentence(format.duration(end - start)) : h('span', { class: 'status status-down' }, icons.down(), `Not over, ${format.duration(Date.now() - start)}`)),
+    h('td', { role: 'cell', class: 'i-start' }, format.moment(start), end ? h('span', { class: 'small-label' }, ` to ${ended(start, end)}`) : null),
+    h('td', { role: 'cell', class: 'i-end' }, end ? ended(start, end) : 'Not over yet'),
+    h('td', { role: 'cell', class: 'i-span' }, end ? format.sentence(format.duration(end - start)) : h('span', { class: 'status status-down' }, icons.down(), `${format.sentence(format.soFar(Date.now() - start))} so far`)),
     h('td', { role: 'cell', class: 'i-reason' }, format.reason(incident.last_error, 0, site?.monitor.timeout_seconds).short, glitch ? h('span', { class: 'small' }, ' Short glitch') : null,
-      !end && takenBy(incident) ? h('span', { class: 'small' }, `, ${takenBy(incident)}`) : null),
+      taken(incident) ? h('span', { class: 'small i-taken' }, taken(incident)) : null),
     h('td', { role: 'cell', class: 'i-count right' }, format.number(incident.failure_count), h('span', { class: 'small-label' }, incident.failure_count === 1 ? ' failure' : ' failures')),
     h('td', { role: 'cell', class: 'i-alerts right' }, format.number(incident.alert_count), h('span', { class: 'small-label' }, incident.alert_count === 1 ? ' alert' : ' alerts')));
 }
@@ -55,7 +65,7 @@ export function incidentsView() {
     !list.items ? h('p', { class: 'loading' }, list.failed ? 'The incidents did not load. The page keeps trying.' : 'Loading the incidents')
       : !list.items.length ? h('p', { class: 'lead' }, empty[list.status])
         : h('table', { class: 'plain incident-table', role: 'table' },
-          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, column('Site'), column('Started'), column('Lasted'), column('Reason'), column('Failures', true), column('Alerts', true))),
+          h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, column('Site'), column('Started'), column('Ended'), column('Lasted'), column('Reason'), column('Failures', true), column('Alerts', true))),
           h('tbody', { role: 'rowgroup' }, list.items.map(row))),
     list.items && list.items.length < list.total ? h('button', { type: 'button', class: 'text-button', onClick: () => { list.limit += PAGE; load(); } }, 'Show older incidents') : null,
     list.items ? h('p', { class: 'updated' }, `${rule()} `, h('button', { type: 'button', class: 'link', onClick: openAlerts }, connected() ? 'Check messages' : 'Connect messages')) : null,

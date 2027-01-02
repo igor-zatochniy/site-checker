@@ -28,22 +28,27 @@ type botLanguage struct {
 	// A site is down or back.
 	down, stillDown, back             string // site
 	since                             string // reason, moment, checks in a row
-	wasDown                           string // duration, moment
+	downFor                           string // duration so far
+	wasDown                           string // duration, first and last moment
 	robot                             string
 	sameElsewhere, elsewhere          string                 // places; fine and broken places
 	manyDown, manyStillDown, manyUp   func(count int) string // with the number
 	sinceAll, sinceFirst              string                 // reason and moment; moment
+	firstDownFor                      string                 // duration so far, moment
 	wereDown, longest                 string                 // duration, moment
 	oneServer                         string
-	ownedBy                           string                 // client
-	more                              string                 // number
-	nextReminder                      string                 // duration
+	ownedBy                           string // client
+	more                              string // number
+	nextReminder                      string // duration
+	takeStops                         string // what "I am on it" does to the reminders
+	takeStopsAll                      func(count int) string
 	inARow                            func(count int) string // with the number
 	otherCountries, otherCountry, and string
 
 	// Somebody presses a button.
 	notSaved, taken, somebody, over         string // taken: person
 	youTook, personTook, untilOne, untilAll string // personTook: person
+	takenAt, takenSince, lineTaken          string // moment; person and moment; line of a site and person
 	noNews, gone, noteFailed, whichNote     string
 
 	// All sites
@@ -64,6 +69,10 @@ type botLanguage struct {
 	noneFailed, someFailed              string                 // number
 	lineDown, lineFailing               string                 // site, reason, moment; site, missed checks, reason
 	lineChecking, linePaused            string                 // site
+	unknownSite                         string                 // site
+	unknownSites                        func(count int) string // with the number
+	lineUnknown, noFresh                string                 // site and moment; moment
+	lineNoChecks, noChecks              string                 // site
 	linePausedUntil                     string                 // site, moment
 	lineUp                              string                 // site, uptime, milliseconds
 	otherSites                          string
@@ -130,16 +139,20 @@ var botLanguages = []*botLanguage{{
 	commands:   [5]string{"How your sites are doing now", "Check a site now or pause it", "A report for a client", "Language and morning message", "What this bot does"},
 
 	down: "🔴 <b>%s is down</b>", stillDown: "🔴 <b>%s is still down</b>", back: "🟢 <b>%s is back up</b>",
-	since: "%s since %s, %s.", wasDown: "It was down for %s, since %s.",
+	since: "%s since %s, %s.", downFor: "Down for %s.", wasDown: "It was down for %s, from %s to %s.",
 	robot:         "The protection of the site lets only people in, so visitors can probably still open it.",
 	sameElsewhere: "It is the same from %s.", elsewhere: "It works from %s, but not from %s.",
 	manyDown:      func(count int) string { return fmt.Sprintf("🔴 <b>%d sites are down</b>", count) },
 	manyStillDown: func(count int) string { return fmt.Sprintf("🔴 <b>%d sites are still down</b>", count) },
 	manyUp:        func(count int) string { return fmt.Sprintf("🟢 <b>%d sites are back up</b>", count) },
-	sinceAll:      "%s since %s.", sinceFirst: "The first one since %s.",
+	sinceAll:      "%s since %s.", sinceFirst: "The first one since %s.", firstDownFor: "The first one has been down for %s, since %s.",
 	wereDown: "They were down for %s, since %s.", longest: "The longest outage took %s, since %s.",
-	oneServer: "They stopped within a minute of each other, which usually means one server.",
+	oneServer: "They stopped within a minute of each other. A shared server is a possible cause.",
 	ownedBy:   "Client: %s.", more: "and %d more", nextReminder: "The next reminder comes in %s.",
+	takeStops: "“I am on it” stops reminders until recovery.",
+	takeStopsAll: func(count int) string {
+		return fmt.Sprintf("“I am on it” stops reminders about all %d sites that are down until recovery.", count)
+	},
 	inARow: func(count int) string {
 		if count == 1 {
 			return "1 failed check"
@@ -149,7 +162,8 @@ var botLanguages = []*botLanguage{{
 	otherCountries: "other countries", otherCountry: "another country", and: "and",
 
 	notSaved: "This was not saved. Try again in a minute.", taken: "%s is on it already.", somebody: "Somebody", over: "Nothing to do: this is over already.",
-	youTook: "You are on it", personTook: "%s is on it", untilOne: "No more messages until it is back.", untilAll: "No more messages until the sites are back.",
+	youTook: "You are on it", personTook: "%s is on it", untilOne: "No more reminders until recovery. You get a message when it is back.", untilAll: "No more reminders until recovery. You get a message when the sites are back.",
+	takenAt: "Taken at %s.", takenSince: "%s is on it since %s.", lineTaken: "%s, %s is on it",
 	noNews: "No site was down in the last 24 hours.", gone: "This site is no longer on your list.",
 	noteFailed: "The note was not written. Try again in a minute.", whichNote: "<b>Which site is the note about?</b>",
 
@@ -174,6 +188,12 @@ var botLanguages = []*botLanguage{{
 	allUp:      func(count int) string { return fmt.Sprintf("🟢 <b>All %d sites are up</b>", count) },
 	recap:      func(count int) string { return simplePlural("check", "checks")(count) + " in the last 7 days" },
 	noneFailed: "none failed", someFailed: "%s failed",
+	unknownSite: "⚪ <b>%s: status unknown</b>",
+	unknownSites: func(count int) string {
+		return fmt.Sprintf("⚪ <b>Status unknown: %s</b>", languageOf("en").count(count, simplePlural("site", "sites")))
+	},
+	noFresh: "No fresh checks since %s, so nobody knows how it is now.", noChecks: "There were no checks yet, so nobody knows how it is now.",
+	lineUnknown: "⚪ %s: unknown, last checked at %s", lineNoChecks: "⚪ %s: unknown, no checks yet",
 	lineDown: "🔴 %s: %s since %s", lineFailing: "🟠 %s: missed %s, %s", lineChecking: "🔵 %s: checking", linePaused: "⏸ %s: paused",
 	linePausedUntil: "⏸ %s: paused until %s", lineUp: "🟢 %s: %s up, %s", otherSites: "Other sites",
 
@@ -266,7 +286,7 @@ var botLanguages = []*botLanguage{{
 	commands:   [5]string{"Як зараз працюють сайти", "Перевірити сайт або поставити на паузу", "Звіт для клієнта", "Мова та ранкове зведення", "Що вміє цей бот"},
 
 	down: "🔴 <b>%s не працює</b>", stillDown: "🔴 <b>%s досі не працює</b>", back: "🟢 <b>%s знову працює</b>",
-	since: "%s з %s, %s.", wasDown: "Не працював %s, з %s.",
+	since: "%s з %s, %s.", downFor: "Не працює вже %s.", wasDown: "Не працював %s, з %s до %s.",
 	robot:         "Захист сайту пропускає лише людей, тож відвідувачі, мабуть, можуть його відкрити.",
 	sameElsewhere: "Те саме з інших країн: %s.", elsewhere: "З %s відкривається, а з %s – ні.",
 	manyDown: func(count int) string {
@@ -278,10 +298,14 @@ var botLanguages = []*botLanguage{{
 	manyUp: func(count int) string {
 		return fmt.Sprintf("🟢 <b>%d %s</b>", count, slavicPlural("сайт знову працює", "сайти знову працюють", "сайтів знову працюють")(count))
 	},
-	sinceAll: "%s з %s.", sinceFirst: "Перший не працює з %s.",
+	sinceAll: "%s з %s.", sinceFirst: "Перший не працює з %s.", firstDownFor: "Перший не працює вже %s, з %s.",
 	wereDown: "Не працювали %s, з %s.", longest: "Найдовший збій тривав %s, з %s.",
-	oneServer: "Вони зупинилися майже одночасно. Зазвичай це означає, що в них один сервер.",
+	oneServer: "Вони зупинилися майже одночасно. Можлива причина – спільний сервер.",
 	ownedBy:   "Клієнт: %s.", more: "і ще %d", nextReminder: "Наступне нагадування через %s.",
+	takeStops: "«Беру в роботу» вимикає нагадування до відновлення.",
+	takeStopsAll: func(count int) string {
+		return fmt.Sprintf("«Беру в роботу» вимикає нагадування про %s до відновлення.", languageOf("uk").count(count, slavicPlural("сайт", "сайти", "сайтів")))
+	},
 	inARow: func(count int) string {
 		if count == 1 {
 			return "1 невдала перевірка"
@@ -291,7 +315,8 @@ var botLanguages = []*botLanguage{{
 	otherCountries: "інші країни", otherCountry: "інша країна", and: "і",
 
 	notSaved: "Не збереглося. Спробуйте за хвилину.", taken: "%s уже працює над цим.", somebody: "Хтось", over: "Робити нічого не треба: збій уже закінчився.",
-	youTook: "Ви взяли це в роботу", personTook: "%s працює над цим", untilOne: "Нагадувань не буде, доки все не запрацює.", untilAll: "Нагадувань не буде, доки сайти не запрацюють.",
+	youTook: "Ви взяли це в роботу", personTook: "%s працює над цим", untilOne: "Нагадувань не буде до відновлення. Коли все запрацює, надійде повідомлення.", untilAll: "Нагадувань не буде до відновлення. Коли сайти запрацюють, надійде повідомлення.",
+	takenAt: "Початок роботи: %s.", takenSince: "%s працює над цим з %s.", lineTaken: "%s, над цим працює %s",
 	noNews: "За останню добу збоїв не було.", gone: "Цього сайту вже немає у списку.",
 	noteFailed: "Текст не вдалося скласти. Спробуйте за хвилину.", whichNote: "<b>Про який сайт написати клієнту?</b>",
 
@@ -324,6 +349,12 @@ var botLanguages = []*botLanguage{{
 		return slavicPlural("перевірка", "перевірки", "перевірок")(count) + " за 7 днів"
 	},
 	noneFailed: "жодної невдалої", someFailed: "невдалих: %s",
+	unknownSite: "⚪ <b>%s: стан невідомий</b>",
+	unknownSites: func(count int) string {
+		return fmt.Sprintf("⚪ <b>Стан невідомий: %s</b>", languageOf("uk").count(count, slavicPlural("сайт", "сайти", "сайтів")))
+	},
+	noFresh: "Нових перевірок немає з %s, тож невідомо, як він працює зараз.", noChecks: "Перевірок ще не було, тож невідомо, як він працює зараз.",
+	lineUnknown: "⚪ %s: стан невідомий, остання перевірка %s", lineNoChecks: "⚪ %s: стан невідомий, перевірок ще не було",
 	lineDown: "🔴 %s: %s з %s", lineFailing: "🟠 %s: %s, %s", lineChecking: "🔵 %s: перевіряється", linePaused: "⏸ %s: на паузі",
 	linePausedUntil: "⏸ %s: на паузі до %s", lineUp: "🟢 %s: %s, %s", otherSites: "Інші сайти",
 

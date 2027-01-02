@@ -242,7 +242,7 @@ func TestTelegramWordsAboutSignals(t *testing.T) {
 		"silent":               {english, outage, "🔴 <b>Price bot is down</b>\nNo signal since " + since + ".", []string{"I am on it"}},
 		"silent, in Ukrainian": {ukrainian, outage, "🔴 <b>Price bot не працює</b>\nНемає сигналу з " + since + ".", []string{"Беру в роботу"}},
 		"a problem":            {ukrainian, problem, "🔴 <b>Price bot не працює</b>\nЦіни &lt;стоять&gt; з " + since + ".", []string{"Беру в роботу"}},
-		"back":                 {ukrainian, back, "🟢 <b>Price bot знову працює</b>\nНе працював 9 хвилин, з " + since + ".", nil},
+		"back":                 {ukrainian, back, "🟢 <b>Price bot знову працює</b>\nНе працював 9 хвилин, з " + since + ` до <tg-time unix="1798466400" format="t">14:00 UTC</tg-time>.`, nil},
 	} {
 		card := test.writer.alertCard([]AlertPayload{test.payload})
 		var buttons []string

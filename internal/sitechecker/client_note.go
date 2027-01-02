@@ -23,13 +23,15 @@ type clientLanguage struct {
 	Code string `json:"code"`
 	Name string `json:"name"`
 
-	down, downNow     string // site and moment; site
-	noticed, working  string
-	promise           string
-	back, backBriefly string // site, duration and span; site and duration
-	watching          string
-	fine              string // site, count and percent
-	fresh             string // site
+	down, downNow               string // site and moment; site
+	noticed, working            string
+	promise                     string
+	back, backBriefly           string // site, duration and span; site and duration
+	watching                    string
+	confirmed, confirmedBriefly string // moment; the brief words name no time
+	lastKnown, lastKnownBriefly string // site, moment
+	fine                        string // site, count and percent
+	fresh                       string // site
 
 	moment func(clock, day string, daysAgo int) string
 	// span joins two moments. The last ones say whether they are on one day.
@@ -101,9 +103,10 @@ var clientLanguages = []*clientLanguage{{
 	noticed: "We noticed it right away and are working on it.", working: "We are working on it.",
 	promise: "We will write as soon as it is back.",
 	back:    "Your site %s is working again. It did not answer for %s, %s.", backBriefly: "Your site %s is working again. It did not answer for %s.",
-	watching: "We keep watching it.",
-	fine:     "Your site %s is working. In the last 30 days we checked it %s, and it answered %s of the time.",
-	fresh:    "Your site %s is working. We keep checking it.",
+	watching: "We keep watching it.", confirmed: "Our check %s confirmed that it works.", confirmedBriefly: "Our latest check confirmed that it works.",
+	lastKnown: "Your site %s was working at our last check, %s.", lastKnownBriefly: "Your site %s was working at our last check.",
+	fine:  "Your site %s is working. In the last 30 days we checked it %s, and it answered %s of the time.",
+	fresh: "Your site %s is working. We keep checking it.",
 	moment: func(clock, day string, daysAgo int) string {
 		if daysAgo > 1 {
 			day = "on " + day
@@ -126,9 +129,10 @@ var clientLanguages = []*clientLanguage{{
 	noticed: "Ми одразу це помітили й уже працюємо над цим.", working: "Ми вже працюємо над цим.",
 	promise: "Напишемо, щойно він запрацює.",
 	back:    "Ваш сайт %s знову працює. Він не відповідав %s, %s.", backBriefly: "Ваш сайт %s знову працює. Він не відповідав %s.",
-	watching: "Ми й далі стежимо за ним.",
-	fine:     "Ваш сайт %s працює. За останні 30 днів ми перевірили його %s, доступність – %s.",
-	fresh:    "Ваш сайт %s працює. Ми й далі його перевіряємо.",
+	watching: "Ми й далі стежимо за ним.", confirmed: "Перевірка %s підтвердила, що він працює.", confirmedBriefly: "Остання перевірка підтвердила, що він працює.",
+	lastKnown: "Ваш сайт %s працював під час останньої перевірки, %s.", lastKnownBriefly: "Ваш сайт %s працював під час останньої перевірки.",
+	fine:  "Ваш сайт %s працює. За останні 30 днів ми перевірили його %s, доступність – %s.",
+	fresh: "Ваш сайт %s працює. Ми й далі його перевіряємо.",
 	moment: func(clock, day string, daysAgo int) string {
 		at := " о "
 		if strings.HasPrefix(clock, "11") {
@@ -152,9 +156,10 @@ var clientLanguages = []*clientLanguage{{
 	noticed: "Мы сразу это заметили и уже работаем над этим.", working: "Мы уже работаем над этим.",
 	promise: "Напишем, как только он заработает.",
 	back:    "Ваш сайт %s снова работает. Он не отвечал %s, %s.", backBriefly: "Ваш сайт %s снова работает. Он не отвечал %s.",
-	watching: "Мы продолжаем следить за ним.",
-	fine:     "Ваш сайт %s работает. За последние 30 дней мы проверили его %s, доступность – %s.",
-	fresh:    "Ваш сайт %s работает. Мы продолжаем его проверять.",
+	watching: "Мы продолжаем следить за ним.", confirmed: "Проверка %s подтвердила, что он работает.", confirmedBriefly: "Последняя проверка подтвердила, что он работает.",
+	lastKnown: "Ваш сайт %s работал во время последней проверки, %s.", lastKnownBriefly: "Ваш сайт %s работал во время последней проверки.",
+	fine:  "Ваш сайт %s работает. За последние 30 дней мы проверили его %s, доступность – %s.",
+	fresh: "Ваш сайт %s работает. Мы продолжаем его проверять.",
 	moment: func(clock, day string, daysAgo int) string {
 		return relativeDay(noteMoment{day: day, daysAgo: daysAgo}, "сегодня", "вчера") + " в " + clock
 	},
@@ -174,9 +179,10 @@ var clientLanguages = []*clientLanguage{{
 	noticed: "Wir haben es sofort bemerkt und arbeiten daran.", working: "Wir arbeiten bereits daran.",
 	promise: "Wir melden uns, sobald sie wieder erreichbar ist.",
 	back:    "Ihre Website %s ist wieder erreichbar. Sie war %s nicht erreichbar, %s.", backBriefly: "Ihre Website %s ist wieder erreichbar. Sie war %s nicht erreichbar.",
-	watching: "Wir behalten sie weiter im Blick.",
-	fine:     "Ihre Website %s ist erreichbar. In den letzten 30 Tagen haben wir sie %s geprüft, die Verfügbarkeit lag bei %s.",
-	fresh:    "Ihre Website %s ist erreichbar. Wir prüfen sie weiter.",
+	watching: "Wir behalten sie weiter im Blick.", confirmed: "Unsere Prüfung %s hat bestätigt, dass sie erreichbar ist.", confirmedBriefly: "Unsere letzte Prüfung hat bestätigt, dass sie erreichbar ist.",
+	lastKnown: "Ihre Website %s war bei unserer letzten Prüfung erreichbar, %s.", lastKnownBriefly: "Ihre Website %s war bei unserer letzten Prüfung erreichbar.",
+	fine:  "Ihre Website %s ist erreichbar. In den letzten 30 Tagen haben wir sie %s geprüft, die Verfügbarkeit lag bei %s.",
+	fresh: "Ihre Website %s ist erreichbar. Wir prüfen sie weiter.",
 	moment: func(clock, day string, daysAgo int) string {
 		if daysAgo > 1 {
 			day = "am " + day
@@ -199,9 +205,10 @@ var clientLanguages = []*clientLanguage{{
 	noticed: "Zauważyliśmy to od razu i już nad tym pracujemy.", working: "Już nad tym pracujemy.",
 	promise: "Damy znać, gdy tylko znów zacznie działać.",
 	back:    "Państwa strona %s znowu działa. Nie odpowiadała przez %s, %s.", backBriefly: "Państwa strona %s znowu działa. Nie odpowiadała przez %s.",
-	watching: "Nadal ją obserwujemy.",
-	fine:     "Państwa strona %s działa. W ciągu ostatnich 30 dni sprawdziliśmy ją %s, dostępność wyniosła %s.",
-	fresh:    "Państwa strona %s działa. Nadal ją sprawdzamy.",
+	watching: "Nadal ją obserwujemy.", confirmed: "Sprawdzenie %s potwierdziło, że działa.", confirmedBriefly: "Ostatnie sprawdzenie potwierdziło, że działa.",
+	lastKnown: "Państwa strona %s działała podczas ostatniego sprawdzenia, %s.", lastKnownBriefly: "Państwa strona %s działała podczas ostatniego sprawdzenia.",
+	fine:  "Państwa strona %s działa. W ciągu ostatnich 30 dni sprawdziliśmy ją %s, dostępność wyniosła %s.",
+	fresh: "Państwa strona %s działa. Nadal ją sprawdzamy.",
 	moment: func(clock, day string, daysAgo int) string {
 		return relativeDay(noteMoment{day: day, daysAgo: daysAgo}, "dzisiaj", "wczoraj") + " o " + clock
 	},
@@ -278,12 +285,23 @@ func (l *clientLanguage) momentOf(moment, now time.Time, zone *time.Location) no
 	}
 }
 
+func (l *clientLanguage) momentIn(moment, now time.Time, zone *time.Location) string {
+	at := l.momentOf(moment, now, zone)
+	return l.moment(at.clock, at.day, at.daysAgo)
+}
+
 // siteState is what a note tells about.
 type siteState struct {
 	monitor Monitor
 	open    *Incident // the outage that goes on
 	last    *Incident // the outage that ended a short while ago
 	stats   PeriodStats
+}
+
+// fresh tells that the last check is recent enough to speak about now. A site
+// without any check is new.
+func (s siteState) fresh(now time.Time) bool {
+	return s.monitor.LastCheckedAt.IsZero() || !missedRounds(s.monitor, s.monitor.LastCheckedAt, now)
 }
 
 // note is ready to paste into a chat or an email. Without a time zone it names
@@ -298,15 +316,28 @@ func (l *clientLanguage) note(state siteState, now time.Time, zone *time.Locatio
 		}
 		first := fmt.Sprintf(l.downNow, name)
 		if zone != nil {
-			start := l.momentOf(state.open.FirstFailureAt, now, zone)
-			first = fmt.Sprintf(l.down, name, l.moment(start.clock, start.day, start.daysAgo))
+			first = fmt.Sprintf(l.down, name, l.momentIn(state.open.FirstFailureAt, now, zone))
 		}
 		return first + " " + work + " " + l.promise
+	case !state.fresh(now):
+		// Without a recent check nobody knows how the site is now, so the note
+		// names the moment when somebody knew.
+		if zone == nil {
+			return fmt.Sprintf(l.lastKnownBriefly, name)
+		}
+		return fmt.Sprintf(l.lastKnown, name, l.momentIn(state.monitor.LastCheckedAt, now, zone))
 	case state.last != nil:
 		start, end := state.last.FirstFailureAt, state.last.ResolvedAt
 		first := fmt.Sprintf(l.backBriefly, name, l.duration(end.Sub(start)))
 		if zone != nil {
 			first = fmt.Sprintf(l.back, name, l.duration(end.Sub(start)), l.span(l.momentOf(start, now, zone), l.momentOf(end, now, zone)))
+		}
+		if checked := state.monitor.LastCheckedAt; !checked.Before(end) && state.monitor.LastError == "" {
+			confirmed := l.confirmedBriefly
+			if zone != nil {
+				confirmed = fmt.Sprintf(l.confirmed, l.momentIn(checked, now, zone))
+			}
+			first += " " + confirmed
 		}
 		return first + " " + l.watching
 	case state.stats.ChecksTotal > 0:

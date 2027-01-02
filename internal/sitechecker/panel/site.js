@@ -1,9 +1,11 @@
 import { h } from './dom.js';
 import { api } from './api.js';
 import * as format from './format.js';
-import { state, changed, refresh, checkNow, statusOf, takenBy, isLate, onDesktop, noResult } from './store.js';
+import { state, changed, refresh, checkNow, statusOf, isLate, onDesktop, noResult } from './store.js';
 import { bars, hidden, icons, openDialog, say, shell } from './parts.js';
-import { failure, take } from './sites.js';
+import { failure } from './sites.js';
+import { duty, dutyButton } from './duty.js';
+import { taken } from './incidents.js';
 import { connected, trouble } from './alerts.js';
 import { openNote } from './note.js';
 import { languageOf } from './languages.js';
@@ -11,7 +13,7 @@ import { hasClients, openClient, ownerOf } from './clients.js';
 import { absencesSince, coverage, share } from './day.js';
 import { loadSpeed, speedView } from './speed.js';
 import { troubles } from './trouble.js';
-import { fromElsewhere, openPlaces } from './places.js';
+import { explain, openPlaces } from './places.js';
 import { howToCall, lastSignal, openSignal, silence, waitOf } from './signal.js';
 
 const CHART = 60;
@@ -54,27 +56,30 @@ const reasonOf = (check, monitor) => format.reason(check.error, check.status_cod
 
 function headline(status, monitor, incident) {
   if (status === 'paused') return 'Paused';
-  if (isLate(monitor)) return 'Checks have stopped';
+  if (status === 'unknown' || isLate(monitor)) return 'Nobody knows how it is now';
   if (status === 'new' && monitor.signal) return lastSignal(monitor) ? 'Waiting for a signal' : 'Waiting for the first signal';
   if (status === 'new') return page.total ? 'Checking now' : 'First check is running';
   if (status === 'up') return monitor.signal ? 'Up and sending signals' : 'Up and answering';
   const start = format.time(incident.first_failure_at);
-  if (monitor.signal) return format.reason(monitor.last_error || incident.last_error).kind === 'signal' ? `Silent for ${format.duration(Date.now() - start)}` : `In trouble for ${format.duration(Date.now() - start)}`;
-  return status === 'down' ? `Down for ${format.duration(Date.now() - start)}` : `Missed ${format.plural(incident.failure_count, 'check')}`;
+  if (monitor.signal) return format.reason(monitor.last_error || incident.last_error).kind === 'signal' ? `Silent for ${format.soFar(Date.now() - start)}` : `In trouble for ${format.soFar(Date.now() - start)}`;
+  return status === 'down' ? `Down for ${format.soFar(Date.now() - start)}` : `Missed ${format.plural(incident.failure_count, 'check')}`;
 }
 
 function summary(status, monitor, incident) {
   const last = format.time(monitor.last_checked_at);
   if (status === 'paused') return monitor.resume_at ? `The checks go on by themselves ${format.when(format.time(monitor.resume_at))}` : 'No checks and no messages until you resume them';
-  if (isLate(monitor)) return `${last ? `The last result came ${format.when(last)}` : 'No results so far'}. Restart Site Checker${onDesktop() ? '' : ' on the server'}`;
+  if (status === 'unknown' || isLate(monitor)) {
+    const result = monitor.last_error ? reasonOf({ error: monitor.last_error, status_code: monitor.last_status_code }, monitor).short.toLowerCase() : monitor.last_latency_ms ? `answered in ${format.milliseconds(monitor.last_latency_ms)}` : '';
+    const remedy = state.overview?.offline ? 'The checks go on as soon as the internet is back' : `Restart Site Checker${onDesktop() ? '' : ' on the server'}`;
+    return `${last ? `The last check was ${format.when(last)}${result ? `: ${result}` : ''}` : 'No checks so far'}. ${remedy}`;
+  }
   if (monitor.signal && (status === 'new' || status === 'up')) return lastSignal(monitor) ? `The last signal came at ${format.since(lastSignal(monitor))}` : 'Give the program the address below';
   if (status === 'new' || !last) return 'The result arrives in a few seconds';
   if (status === 'up' && format.time(monitor.only_here_since)) return `Answered other countries in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   if (status === 'up') return `Answered in ${format.milliseconds(monitor.last_latency_ms || 0)} at ${format.since(last)}`;
   const short = monitor.signal ? '' : format.reason(monitor.last_error || incident.last_error, monitor.last_status_code, monitor.timeout_seconds).short;
   const alerted = format.time(incident.last_alerted_at);
-  const taken = takenBy(incident);
-  const message = taken ? `, ${taken}` : alerted && !trouble() ? `, alert at ${format.since(alerted)}` : status === 'down' && !connected() ? ', nobody got a message' : '';
+  const message = alerted && !trouble() ? `, alert at ${format.since(alerted)}` : status === 'down' && !connected() ? ', nobody got a message' : '';
   return `${monitor.signal ? silence(monitor, incident) : `${short} since ${format.since(format.time(incident.first_failure_at))}`}${message}`;
 }
 
@@ -312,8 +317,9 @@ function incidentList() {
     h('ul', { class: 'incidents' }, shown.map((incident) => {
       const [start, end] = [format.time(incident.first_failure_at), format.time(incident.resolved_at)];
       return h('li', { key: incident.id, class: end ? null : 'is-open' },
-        h('strong', {}, `${format.moment(start)}, ${end ? format.duration(end - start) : 'not over yet'}`),
-        h('span', {}, [format.plural(incident.failure_count, 'failure'), incident.alert_count ? format.plural(incident.alert_count, 'alert') : ''].filter(Boolean).join(', ')));
+        h('strong', {}, end ? format.stretch(start, end) : `${format.moment(start)}, not over yet`),
+        h('span', {}, [`${format.sentence(end ? format.duration(end - start) : `${format.soFar(Date.now() - start)} so far`)}`, format.plural(incident.failure_count, 'failure'), incident.alert_count ? format.plural(incident.alert_count, 'alert') : ''].filter(Boolean).join(', ')),
+        taken(incident) ? h('span', { class: 'i-taken' }, taken(incident)) : null);
     })),
     page.incidents.length > 4 && !page.allIncidents ? h('button', { type: 'button', class: 'text-button', onClick: () => { page.allIncidents = true; changed(); } }, `Show all ${page.incidents.length}`) : null,
   ];
@@ -330,8 +336,10 @@ export function siteView(id, navigate) {
   const status = statusOf(page.item);
   const text = summary(status, monitor, incident);
   const busy = state.busy.has(monitor.id);
-  const free = status === 'down' && connected() && !takenBy(incident);
-  const kind = status !== 'paused' && isLate(monitor) ? 'late' : status === 'new' ? 'up' : status;
+  const down = status === 'down' ? [{ ...page.item, status }] : [];
+  const reload = () => Promise.all([load(), refresh()]);
+  const lead = dutyButton(down, reload);
+  const kind = status === 'unknown' || (status !== 'paused' && isLate(monitor)) ? 'late' : status === 'new' ? 'up' : status;
   const stats = page.month?.stats;
   const stat = (value, term) => h('div', {}, h('dt', {}, term), h('dd', {}, value));
   const broken = status === 'down' || status === 'failing';
@@ -344,10 +352,11 @@ export function siteView(id, navigate) {
         h('div', { class: 'hero-text' },
           monitor.signal ? h('span', { class: 'address' }, format.siteName(monitor.url))
             : h('a', { class: 'address', href: monitor.url, target: '_blank', rel: 'noopener noreferrer' }, format.siteName(monitor.url), icons.out(), hidden(' opens in a new tab')),
-          h('h1', { tabindex: '-1', 'aria-live': 'polite' }, headline(status, monitor, incident))),
+          h('h1', { tabindex: '-1', 'aria-live': 'polite' }, headline(status, monitor, incident)),
+          down.length ? duty(down, reload) : null),
         h('div', { class: 'hero-actions' },
-          free ? h('button', { type: 'button', class: 'button dark', onClick: () => take([page.item], () => Promise.all([load(), refresh()])) }, 'I am on it') : null,
-          status === 'paused' || monitor.signal ? null : h('button', { type: 'button', class: `button ${free ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
+          lead,
+          status === 'paused' || monitor.signal ? null : h('button', { type: 'button', class: `button ${lead ? 'line' : 'dark'}`, onClick: () => runCheck(monitor) }, busy ? 'Checking' : 'Check now'),
           state.settings?.other_places && status !== 'paused' && !monitor.signal ? h('button', { type: 'button', class: 'button line', title: 'Open the site from other countries', onClick: () => openPlaces(monitor) }, 'Other countries') : null,
           monitor.signal ? null : h('button', { type: 'button', class: 'button line', onClick: () => openNote(monitor) }, 'Note for the client'),
           status === 'paused' ? null : h('button', { type: 'button', class: 'button line', title: 'The checks go on by themselves afterwards', onClick: pauseForAnHour }, 'Pause for an hour'),
@@ -361,8 +370,8 @@ export function siteView(id, navigate) {
 
   return shell('Sites', [
     problem ? h('section', { class: 'help', 'aria-labelledby': 'help-title', key: 'help' },
-      h('h2', { id: 'help-title' }, problem.kind === 'reported' ? 'The program reported this problem itself' : `What “${problem.short}” usually means`),
-      h('p', {}, [format.meaning(problem.kind), fromElsewhere(incident?.elsewhere)].filter(Boolean).join(' ')),
+      h('h2', { id: 'help-title' }, problem.kind === 'reported' ? 'The program reported this problem itself' : `What can be behind “${problem.short}”`),
+      h('p', {}, explain(monitor, incident, problem)),
       monitor.last_error && !monitor.signal ? h('details', {}, h('summary', {}, 'Technical text for the host'), h('code', {}, monitor.last_error)) : null) : null,
     troubles(monitor).map(({ kind, title, text }) => h('section', { class: 'help', 'aria-label': title, key: `trouble-${kind}` }, h('h2', {}, title), h('p', {}, text))),
     h('div', { class: 'columns' },

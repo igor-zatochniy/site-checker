@@ -213,9 +213,22 @@ paths:
       tags: [Incidents]
       summary: Take care of an open incident
       description: >-
-        Stops the reminders about it. The message that the site is back still goes
-        out. A second request changes nothing.
+        Stops the reminders about it until recovery. The message that the site is
+        back still goes out. A second request changes nothing, except that it can
+        add the name that the first one left out.
       operationId: acknowledgeIncident
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                acknowledged_by:
+                  type: string
+                  maxLength: 60
+                  description: Name of the person, shown in the panel and in Telegram.
+                  example: Olena
       responses:
         "401":
           $ref: "#/components/responses/Unauthorized"
@@ -1996,7 +2009,7 @@ components:
           description: Since when somebody takes care of it. Absent while nobody does.
         acknowledged_by:
           type: string
-          description: First name of the person, known only from a Telegram group.
+          description: Name of the person. Absent if nobody gave one.
         elsewhere:
           type: array
           description: How the site looked from other places during the incident. Absent if nobody asked them.

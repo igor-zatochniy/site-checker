@@ -139,3 +139,46 @@ func TestPanelConfiguration(t *testing.T) {
 		t.Fatalf("unsafe contact URL: error = %v", err)
 	}
 }
+
+// Whoever takes an outage in the panel can say who they are, so that the
+// others know whom to ask.
+func TestPanelNamesThePersonInCharge(t *testing.T) {
+	server, handler := newPanelTestServer(t, "")
+	repo := handler.service.repo.(*InMemoryMonitorRepository)
+	monitor, err := repo.Create(t.Context(), MonitorInput{URL: "https://shop.example/", IntervalSeconds: 60, TimeoutSeconds: 5, ExpectedStatus: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addTestCheck(t, t.Context(), repo, monitor, false, 20, AlertPolicy{Enabled: true, FailureThreshold: 1})
+	open, _, err := repo.ListIncidents(t.Context(), incidentStatusOpen, 0, 1)
+	if err != nil || len(open) != 1 {
+		t.Fatalf("open = %+v, %v", open, err)
+	}
+	route := "/api/v1/incidents/" + open[0].ID + "/acknowledgement"
+	for _, test := range []struct {
+		body   string
+		status int
+		person string
+	}{
+		{`{"acknowledged_by":"` + strings.Repeat("я", 61) + `"}`, http.StatusBadRequest, ""},
+		{`{"acknowledged_by":"two\nlines"}`, http.StatusBadRequest, ""},
+		{`{"somebody":"Olena"}`, http.StatusBadRequest, ""},
+		{``, http.StatusOK, ""},
+		{`{"acknowledged_by":"  Olena "}`, http.StatusOK, "Olena"},
+		{`{"acknowledged_by":"Igor"}`, http.StatusOK, "Olena"},
+	} {
+		resp := panelRequest(t, server, http.MethodPost, route, test.body, nil)
+		if resp.StatusCode != test.status {
+			t.Errorf("%s: status = %d, want %d", test.body, resp.StatusCode, test.status)
+			continue
+		}
+		if test.status != http.StatusOK {
+			continue
+		}
+		var incident Incident
+		decodeResponse(t, resp, &incident)
+		if incident.AcknowledgedBy != test.person || incident.AcknowledgedAt.IsZero() {
+			t.Errorf("%s: incident = %+v", test.body, incident)
+		}
+	}
+}

@@ -4,7 +4,7 @@
 
 Site Checker is a website monitoring platform written in Go. It comes with a browser panel and a REST API, schedules checks, stores history, sends alerts, exposes Prometheus-style metrics, and protects outbound HTTP checks from SSRF.
 
-![The panel: one site is down, the rest are up](docs/panel.png)
+![The panel: one site has been down for 15 minutes and 5 seconds, the rest are up](docs/panel.png)
 
 **What a client gets every month:** [an example in English](https://igor-zatochniy.github.io/site-checker/example-report-en.pdf) and [in Ukrainian](https://igor-zatochniy.github.io/site-checker/example-report-uk.pdf). The shop is made up, and the program drew the pages.
 
@@ -126,12 +126,12 @@ For several copies behind a load balancer, there is the version with PostgreSQL 
 
 Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
 
-- **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, slow answers, a certificate or a domain that ends soon, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
-- **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, German, or Polish.
+- **Sites.** The whole day on one screen. The banner says whether everything is up, or what happened: which site is down, for how long, and who is on it. See [During an outage](#during-an-outage). Below it, every site shows its last 24 hours and what happened: an outage, slow answers, a certificate or a domain that ends soon, or hours without checks. Add many addresses at once, check, pause, and undo.
+- **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what can be behind an error and what to check first, settings, and a ready note for the client in English, Ukrainian, Russian, German, or Polish.
 - **Programs.** Bots, backups, and exports without a page, watched by their own signals. See [Programs that report by themselves](#programs-that-report-by-themselves).
 - **Clients.** The sites of each client with their state, language, and report. See [Clients](#clients).
 - **Pause for an hour.** The checks of a site stop while you work on it and go on by themselves.
-- **Incidents.** Every outage with its reason, length, failures, and alerts. Connect Telegram step by step and send a test message.
+- **Incidents.** Every outage with its start, end, length, and reason, and who took care of it. Connect Telegram step by step and send a test message.
 - **Report.** A client report for a week or a month in the language of the client, with an editable summary. Save it as a PDF or copy it as a message. If the checks did not run all the time, the report says so.
 - **Monthly reports.** On the first of each month at 9:00, a PDF for every client comes to Telegram, and you forward it. It begins with what you did. See [Monthly reports](#monthly-reports).
 - **First reports.** Everything since the first day of an audit, with your offer to go on. See [The first report](#the-first-report-at-the-end-of-an-audit).
@@ -141,6 +141,14 @@ Press **Ctrl K** to find any site or action by a few letters. The panel follows 
 The panel makes no requests to other hosts, runs under a strict Content Security Policy, works on a phone, and is built for keyboards and screen readers. It talks to the same API as every other client. The API key is exchanged for an `HttpOnly`, `SameSite=Strict` session cookie and is not stored in the browser. Sessions are stateless and signed with a key derived from `API_KEY`, so they work across API replicas. Signing out removes the cookie from that browser; changing `API_KEY` ends every session.
 
 Serve the panel over HTTPS outside a local network. Behind a reverse proxy, forward `X-Forwarded-Proto` so that the session cookie becomes `Secure`, and keep the original `Host` header.
+
+### During an outage
+
+- **How long.** The time runs with its units, such as “15 min 05 s”, so nobody takes it for the time of day. If several sites are down, it counts from the first one and names it.
+- **What is known, and what is not.** The first line is a fact: “No response within 5 s, 15 checks in a row.” A check cannot see why, so the next line names possible causes and what to check first, and offers to compare another location.
+- **Who is on it.** **I am on it** stops the reminders until recovery, and one message says when the site is back. With several sites, the button says beforehand how many it takes. Afterwards the name and the time stay on the page, in Telegram, and in the history. The reminders can also be turned on again.
+- **Your name.** Everybody on a server signs in with the same key, so after the first time the panel asks for a name and keeps it in that browser. In Telegram it is the first name of whoever pressed the button.
+- **No fresh checks.** If nobody looked at a site for several rounds, its status is **Unknown**, not **Up**, with the time of the last check. The note for the client then speaks about that moment as well.
 
 ### What counts as healthy
 
@@ -171,21 +179,25 @@ Press **Other countries** on the page of a site to ask at any time, or type `sit
 Site Checker writes to a Telegram chat when a site goes down and when it is back. Each message has a picture in the colours of the panel with the latest checks, and buttons that open the site and the panel:
 
 > 🔴 **kvitka-shop.example is down**
-> No answer since 03:12, 3 checks in a row.
+> No response since 03:12, 3 checks in a row.
+> “I am on it” stops reminders until recovery.
 
 > 🟢 **kvitka-shop.example is back up**
-> It was down for 44 minutes, since 03:12.
+> It was down for 44 minutes, from 03:12 to 03:56.
 
-Press **I am on it** under a message, and the reminders stop until the site is back. In a group everybody sees who took it.
+Press **I am on it** under a message, and the reminders stop until recovery. The answer says which sites it took, who took them, and since when. Reminders also say how long the site has been down.
 
 **Note for the client** writes a short text about the outage that you can send on. One tap copies it, and another one changes the language. The bot remembers the language of each site:
 
-> Ваш сайт kvitka-shop.example знову працює. Він не відповідав 44 хвилини, сьогодні з 03:12 до 03:56. Ми й далі стежимо за ним.
+> Ваш сайт kvitka-shop.example знову працює. Він не відповідав 44 хвилини, сьогодні з 03:12 до 03:56. Перевірка сьогодні о 04:10 підтвердила, що він працює. Ми й далі стежимо за ним.
+
+The note names no cause, because a check cannot tell one. Add it as soon as the host or your team confirms it.
 
 If a whole server stops, you get one message about all its sites, not one for each of them:
 
 > 🔴 **5 sites are down**
-> No answer since 02:05. They stopped within a minute of each other, which usually means one server.
+> No response since 02:05. They stopped within a minute of each other. A shared server is a possible cause.
+> “I am on it” stops reminders about all 5 sites that are down until recovery.
 
 You also hear about trouble before it stops a site:
 

@@ -29,6 +29,11 @@ func TestClientNotes(t *testing.T) {
 	yesterday := siteState{monitor: monitor, last: incident(at(25, 15, 0), at(25, 17, 0))}
 	quiet := siteState{monitor: monitor, stats: PeriodStats{ChecksTotal: 43_102, FailedChecks: 12, UptimePercent: 99.972}}
 	flawless := siteState{monitor: monitor, stats: PeriodStats{ChecksTotal: 21}}
+	checkedAt := func(state siteState, moment time.Time) siteState {
+		state.monitor.LastCheckedAt, state.monitor.IntervalSeconds, state.monitor.TimeoutSeconds = moment, 60, 5
+		return state
+	}
+	proven, stale := checkedAt(night, at(26, 13, 59)), checkedAt(quiet, at(26, 11, 12))
 
 	for _, test := range []struct {
 		language string
@@ -61,6 +66,18 @@ func TestClientNotes(t *testing.T) {
 		{"pl", quiet, kyiv, "Państwa strona kvitka-shop.example działa. W ciągu ostatnich 30 dni sprawdziliśmy ją 43\u00a0102 razy, dostępność wyniosła 99,97%."},
 		{"ru", flawless, kyiv, "Ваш сайт kvitka-shop.example работает. За последние 30 дней мы проверили его 21 раз, доступность – 100%."},
 		{"uk", siteState{monitor: monitor}, kyiv, "Ваш сайт kvitka-shop.example працює. Ми й далі його перевіряємо."},
+
+		// The client reads how long it took and what shows that it is over.
+		{"en", proven, kyiv, "Your site kvitka-shop.example is working again. It did not answer for 44 minutes, from 02:05 to 02:49 today. Our check today at 13:59 confirmed that it works. We keep watching it."},
+		{"uk", proven, kyiv, "Ваш сайт kvitka-shop.example знову працює. Він не відповідав 44 хвилини, сьогодні з 02:05 до 02:49. Перевірка сьогодні о 13:59 підтвердила, що він працює. Ми й далі стежимо за ним."},
+		{"ru", proven, nil, "Ваш сайт kvitka-shop.example снова работает. Он не отвечал 44 минуты. Последняя проверка подтвердила, что он работает. Мы продолжаем следить за ним."},
+		{"de", proven, kyiv, "Ihre Website kvitka-shop.example ist wieder erreichbar. Sie war 44 Minuten nicht erreichbar, heute von 02:05 bis 02:49 Uhr. Unsere Prüfung heute um 13:59 Uhr hat bestätigt, dass sie erreichbar ist. Wir behalten sie weiter im Blick."},
+		{"pl", proven, kyiv, "Państwa strona kvitka-shop.example znowu działa. Nie odpowiadała przez 44 minuty, dzisiaj od 02:05 do 02:49. Sprawdzenie dzisiaj o 13:59 potwierdziło, że działa. Nadal ją obserwujemy."},
+
+		// Nobody looked for hours, so the note does not promise that it works.
+		{"en", stale, kyiv, "Your site kvitka-shop.example was working at our last check, today at 11:12."},
+		{"uk", stale, kyiv, "Ваш сайт kvitka-shop.example працював під час останньої перевірки, сьогодні об 11:12."},
+		{"de", stale, nil, "Ihre Website kvitka-shop.example war bei unserer letzten Prüfung erreichbar."},
 	} {
 		if got := languageOf(test.language).note(test.state, now, test.zone); got != test.want {
 			t.Errorf("%s:\n got %s\nwant %s", test.language, got, test.want)

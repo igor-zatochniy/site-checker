@@ -198,8 +198,12 @@ func assertAcknowledgement(t *testing.T, ctx context.Context, repo alertTestRepo
 		}
 	}
 
-	if _, err := repo.AcknowledgeIncident(ctx, id, ""); err != nil {
-		t.Fatal(err)
+	first, err := repo.AcknowledgeIncident(ctx, id, "")
+	if err != nil || first.AcknowledgedAt.IsZero() {
+		t.Fatalf("taken without a name: %+v, %v", first, err)
+	}
+	if named, err := repo.AcknowledgeIncident(ctx, id, "Olena"); err != nil || named.AcknowledgedBy != "Olena" || !named.AcknowledgedAt.Equal(first.AcknowledgedAt) {
+		t.Fatalf("a name can follow, and the moment stays: %+v, %v", named, err)
 	}
 	check(true)
 	events := claim()

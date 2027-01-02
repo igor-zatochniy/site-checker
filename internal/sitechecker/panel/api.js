@@ -86,7 +86,7 @@ export const api = {
   checks: (id, limit, offset = 0) => request('GET', `/monitors/${segment(id)}/checks?limit=${limit}&offset=${offset}`),
   note: (id, language, zone) => request('GET', `/monitors/${segment(id)}/note?${new URLSearchParams({ language, time_zone: zone })}`),
   siteIncidents: (id, limit) => request('GET', `/monitors/${segment(id)}/incidents?limit=${limit}`),
-  acknowledge: (id) => request('POST', `/incidents/${segment(id)}/acknowledgement`),
+  acknowledge: (id, person) => request('POST', `/incidents/${segment(id)}/acknowledgement`, person ? { acknowledged_by: person } : undefined),
   unacknowledge: (id) => request('DELETE', `/incidents/${segment(id)}/acknowledgement`),
   changeBot: (input) => request('PUT', '/alerts/telegram/settings', input),
   keepAwake: (enabled) => request('PUT', '/settings/keep-awake', { enabled }),
