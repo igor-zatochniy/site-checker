@@ -60,7 +60,7 @@ var (
 	errNotALogo         = errors.New("the logo must be a PNG or JPEG picture")
 	errInvisibleLogo    = errors.New("the logo is white, so nobody would see it on the white page")
 	errLogoTooLarge     = errors.New("the logo must have at most 5 MB and 16 megapixels")
-	errInvalidLanguage  = errors.New("language must be one of en, uk, ru, de")
+	errInvalidLanguage  = errors.New("language must be one of en, uk, ru, de, pl")
 	errReportNameLength = fmt.Errorf("the name must have at most %d characters", longestReportName)
 
 	reportFileName = regexp.MustCompile(`^\d{4}-\d{2}\.json$`)

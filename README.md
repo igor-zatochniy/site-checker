@@ -86,7 +86,7 @@ Deleting a client leaves the sites and their history as they are. With PostgreSQ
 
 ### Monthly reports
 
-Open **Report**, then **Set them up**. Switch on **Send them to Telegram on the 1st**, add your logo and your name, and choose a language for each client: English, Ukrainian, Russian, or German. **Open** shows the report of the present month at any time, and **Send** sends one right away.
+Open **Report**, then **Set them up**. Switch on **Send them to Telegram on the 1st**, add your logo and your name, and choose a language for each client: English, Ukrainian, Russian, German, or Polish. **Open** shows the report of the present month at any time, and **Send** sends one right away.
 
 - **What was done** comes first in the report, because the client pays for the work and not for a chart. Open **Report**, then **Open monthly reports**, and press **Write what was done** next to the client: the work of the month, one line for each thing, the SEO score before and now, and what comes next. The score comes from you, for example from [SEO Auditor](https://github.com/igor-zatochniy/seo-auditor). Without a text, the report begins with the numbers.
 - On the last day of the month, at 10:00, the bot names the clients without a text, so that you can still write it. The next month begins with the last score and with what you promised.
@@ -125,7 +125,7 @@ For several copies behind a load balancer, there is the version with PostgreSQL 
 Open `http://localhost:8080` and sign in with the value of `API_KEY`. The panel is embedded in the binary: there is nothing else to install or build.
 
 - **Sites.** The whole day on one screen. The banner says whether everything is up, or which site is down, for how long, and what usually helps. Below it, every site shows its last 24 hours and what happened: an outage, slow answers, a certificate or a domain that ends soon, or hours without checks. Press **I am on it** to stop the reminders. Add many addresses at once, check, pause, and undo.
-- **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, or German.
+- **One site.** The last 60 checks, a chart of the answer time for a day, a week, or a month, 30 days of history, incidents, the end of the certificate and of the domain, what an error usually means in plain words, settings, and a ready note for the client in English, Ukrainian, Russian, German, or Polish.
 - **Programs.** Bots, backups, and exports without a page, watched by their own signals. See [Programs that report by themselves](#programs-that-report-by-themselves).
 - **Clients.** The sites of each client with their state, language, and report. See [Clients](#clients).
 - **Pause for an hour.** The checks of a site stop while you work on it and go on by themselves.

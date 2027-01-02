@@ -266,6 +266,7 @@ func TestPeriodsInWords(t *testing.T) {
 		"en": {"5 to 9 January 2027", "25 January to 5 February 2027", "25 December 2026 to 5 January 2027", "5 January 2027"},
 		"uk": {"5–9 січня 2027 р.", "25 січня – 5 лютого 2027 р.", "25 грудня 2026 р. – 5 січня 2027 р.", "5 січня 2027 р."},
 		"de": {"5.–9. Januar 2027", "25. Januar – 5. Februar 2027", "25. Dezember 2026 – 5. Januar 2027", "5. Januar 2027"},
+		"pl": {"5–9 stycznia 2027 r.", "25 stycznia – 5 lutego 2027 r.", "25 grudnia 2026 r. – 5 stycznia 2027 r.", "5 stycznia 2027 r."},
 	} {
 		for index, span := range [][2]time.Time{
 			{at(2027, 1, 5), at(2027, 1, 9)}, {at(2027, 1, 25), at(2027, 2, 5)}, {at(2026, 12, 25), at(2027, 1, 5)}, {at(2027, 1, 5), at(2027, 1, 5).Add(time.Hour)},

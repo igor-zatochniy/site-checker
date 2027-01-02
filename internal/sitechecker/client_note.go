@@ -63,6 +63,17 @@ func slavicPlural(one, few, many string) func(int) string {
 	}
 }
 
+// polishPlural differs from the others in 21, which is as many as 5: 21 minut.
+func polishPlural(one, few, many string) func(int) string {
+	slavic := slavicPlural(many, few, many)
+	return func(count int) string {
+		if count == 1 {
+			return one
+		}
+		return slavic(count)
+	}
+}
+
 func simplePlural(one, many string) func(int) string {
 	return func(count int) string {
 		if count == 1 {
@@ -182,6 +193,28 @@ var clientLanguages = []*clientLanguage{{
 	lessThanMinute: "weniger als eine Minute", hoursAndMinutes: "%d Std. %d Min.",
 	months:   [12]string{"Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"},
 	dayMonth: "%d. %s", thousands: ".", decimal: ",", percent: "\u00a0%",
+}, {
+	Code: "pl", Name: "Polski",
+	down: "Państwa strona %s przestała odpowiadać %s.", downNow: "Państwa strona %s nie odpowiada.",
+	noticed: "Zauważyliśmy to od razu i już nad tym pracujemy.", working: "Już nad tym pracujemy.",
+	promise: "Damy znać, gdy tylko znów zacznie działać.",
+	back:    "Państwa strona %s znowu działa. Nie odpowiadała przez %s, %s.", backBriefly: "Państwa strona %s znowu działa. Nie odpowiadała przez %s.",
+	watching: "Nadal ją obserwujemy.",
+	fine:     "Państwa strona %s działa. W ciągu ostatnich 30 dni sprawdziliśmy ją %s, dostępność wyniosła %s.",
+	fresh:    "Państwa strona %s działa. Nadal ją sprawdzamy.",
+	moment: func(clock, day string, daysAgo int) string {
+		return relativeDay(noteMoment{day: day, daysAgo: daysAgo}, "dzisiaj", "wczoraj") + " o " + clock
+	},
+	span: func(start, end noteMoment) string {
+		if start.day == end.day {
+			return fmt.Sprintf("%s od %s do %s", relativeDay(start, "dzisiaj", "wczoraj"), start.clock, end.clock)
+		}
+		return fmt.Sprintf("od %s %s do %s %s", start.clock, start.day, end.clock, end.day)
+	},
+	minute: polishPlural("minutę", "minuty", "minut"), hour: polishPlural("godzinę", "godziny", "godzin"), day: polishPlural("dzień", "dni", "dni"), checks: polishPlural("raz", "razy", "razy"),
+	lessThanMinute: "mniej niż minutę", hoursAndMinutes: "%d godz. %d min",
+	months:   [12]string{"stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"},
+	dayMonth: "%d %s", thousands: "\u00a0", decimal: ",", percent: "%",
 }}
 
 func languageOf(code string) *clientLanguage {
@@ -322,7 +355,7 @@ func (h *APIHandler) getClientNote(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	language := languageOf(query.Get("language"))
 	if language == nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid_language", "language must be one of en, uk, ru, de")
+		writeAPIError(w, http.StatusBadRequest, "invalid_language", "language must be one of en, uk, ru, de, pl")
 		return
 	}
 	var zone *time.Location

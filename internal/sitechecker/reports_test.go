@@ -218,6 +218,11 @@ func TestReportInEveryLanguage(t *testing.T) {
 			{"Ihre Website war 4 Minuten nicht", "Das war am 1. Dezember um 17:44 Uhr.", "99,99 %", "Keine Antwort in 10 s"},
 			{"Bei den Prüfungen gab es keine", "44.640 Prüfungen, 27.–31. Dezember 2026"},
 		},
+		"pl": {
+			{"Raport o stronie", "Grudzień 2026", "Państwa strona działała bez", "44 640 kontroli, ani jednej nieudanej. Do tego strona odpowiadała szybko.", "Dostępność strony", "420 ms", "2,4 s", "44 640 kontroli, 1–31 grudnia 2026 r."},
+			{"Strona nie działała przez 4 minuty", "Stało się to 1 grudnia o 17:44.", "99,99%", "Brak odpowiedzi przez 10 s", "Strefa czasowa: Europe/Kyiv."},
+			{"Podczas kontroli nie było awarii", "44 640 kontroli, 27–31 grudnia 2026 r."},
+		},
 	} {
 		for index, site := range []SiteMonth{sampleMonth(zone, 0), single, part} {
 			file := monthlyReport(clientReport{Sites: []SiteMonth{site}}, languageOf(code), ReportLook{Signed: true}, zone)

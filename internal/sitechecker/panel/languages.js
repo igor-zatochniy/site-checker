@@ -210,10 +210,48 @@ export const LANGUAGES = [
       nothing: 'Nichts Dringendes. Die Prüfungen weiterlaufen lassen: Ein ruhiger Zeitraum sagt wenig über den nächsten.',
     },
   })),
+  language('pl', 'Polski', 'pl-PL', (t) => ({
+    minute: ['minutę', 'minuty', 'minut'], hour: ['godzinę', 'godziny', 'godzin'], dayWord: ['dzień', 'dni', 'dni'], lessThanMinute: 'mniej niż minutę',
+    hoursAndMinutes: (hours, minutes) => `${hours} godz. ${minutes} min`,
+    moment: (day, clock) => `${day} o ${clock}`,
+    written: comma, noData: 'Brak danych', ms: 'ms',
+    title: 'Raport o stronach', site: 'Strona', uptime: 'Dostępność', average: 'Odpowiedź', averageAnswer: 'Średni czas odpowiedzi',
+    slowest: 'Średnio najwolniejsza', fastest: 'Średnio najszybsza',
+    next: 'Co warto zrobić dalej', signature: 'Sprawdzono w Site Checker',
+    stayedUp: (total) => (total === 1 ? 'Państwa strona działała bez awarii' : 'Wszystkie Państwa strony działały bez awarii'),
+    upWhenChecked: 'Podczas kontroli nie było awarii',
+    siteDown: (span) => `Strona nie działała przez ${span}`,
+    sitesDown: (fell, total) => (fell === total ? 'Każda z Państwa stron miała awarię' : fell === 1 ? `Jedna z ${total} Państwa stron miała awarię` : `Awarie wystąpiły na ${fell} z ${total} Państwa stron`),
+    noFailures: (checks) => `${t.count(checks, 'kontrola', 'kontrole', 'kontroli')}, ani jednej nieudanej.`,
+    someFailures: (checks, failures) => `${t.count(checks, 'kontrola', 'kontrole', 'kontroli')}. ${failures === 1 ? 'Jedna była nieudana, a strona od razu znów działała.' : `Nieudanych: ${t.number(failures)}, a strona za każdym razem od razu znów działała.`}`,
+    speed: (total, slow) => (total === 1 ? (slow ? 'Strona odpowiada jednak wolno, warto to poprawić.' : 'Do tego strona odpowiadała szybko.') : slow ? 'Jedna ze stron odpowiada wolno, warto to poprawić.' : 'Do tego wszystkie strony odpowiadały szybko.'),
+    oneOutage: (began) => `Stało się to ${began}. Pozostałe kontrole przebiegły dobrze.`,
+    outages: (span, began) => `Łącznie ${span}. Najdłuższa awaria zaczęła się ${began}.`,
+    atNight: (when) => `${when}, w nocy`,
+    covered: (part) => `Kontrole działały przez ${part} czasu.`,
+    times: (weekday, day, from, to) => `${weekday}, ${day}, ${from}${to ? `–${to}` : ', jeszcze trwa'}`,
+    inTotal: (count) => `Łącznie ${t.count(count, 'awaria', 'awarie', 'awarii')}`,
+    checksIn: (checks, period) => `${t.count(checks, 'kontrola', 'kontrole', 'kontroli')}, ${period}.`,
+    line: (name, span, uptime) => `${name}: brak działania przez ${span}, dostępność ${uptime}`,
+    reasons: { text: 'Brak szukanego tekstu', robot: 'Weryfikacja antybotowa', status: (code) => `Status ${code}`, timeout: (_, wait) => (wait ? `Brak odpowiedzi przez ${wait} s` : 'Brak odpowiedzi'), domain: 'Nie znaleziono domeny', certificate: 'Problem z certyfikatem', refused: 'Połączenie odrzucone', dropped: 'Połączenie przerwane', redirect: 'Zbyt wiele przekierowań', blocked: 'Adres niedozwolony', unknown: 'Zapytanie nie powiodło się' },
+    advice: {
+      busy: (name, when, reason) => `Sprawdzić limity hostingu dla ${name}. ${reason} oznacza, że serwer był przeciążony albo trwały na nim prace.`,
+      broken: (name, when, reason) => `Sprawdzić, co było w dzienniku błędów ${name} ${when}. ${reason} to błąd samej strony.`,
+      robot: (name) => `Zezwolić na monitoring w zabezpieczeniach ${name}, żeby kontrole widziały stronę.`,
+      text: (name, when) => `Obejrzeć ${name}: ${when} na stronie brakowało części treści.`,
+      missing: (name) => `Przywrócić stronę ${name} albo przekierować ją na nowy adres.`,
+      denied: (name) => `Sprawdzić zaporę ${name}. Odrzucała kontrole i mogła tak samo nie wpuszczać odwiedzających.`,
+      certificate: (name) => `Odnowić certyfikat HTTPS dla ${name} i włączyć automatyczne odnawianie.`,
+      domain: (name) => `Sprawdzić, kiedy wygasa domena ${name} i kto zarządza jej DNS.`,
+      other: (name, when) => `Zapytać hosting ${name}, czy ${when} nie uruchomiono kopii zapasowej albo aktualizacji.`,
+      slow: (name, answer) => `Przyspieszyć ${name}. Odpowiedź trwa średnio ${answer}.`,
+      nothing: 'Nic pilnego. Nie wyłączać kontroli: spokojny okres niewiele mówi o następnym.',
+    },
+  })),
 ];
 
 // How the panel itself calls them.
-export const LANGUAGE_NAMES = { en: 'English', uk: 'Ukrainian', ru: 'Russian', de: 'German' };
+export const LANGUAGE_NAMES = { en: 'English', uk: 'Ukrainian', ru: 'Russian', de: 'German', pl: 'Polish' };
 
 export const languageOf = (code) => LANGUAGES.find((language) => language.code === code);
 

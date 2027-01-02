@@ -393,9 +393,9 @@ func TestTelegramBotWritesToTheClient(t *testing.T) {
 		t.Errorf("calls = %q", fake.calls[4:])
 	}
 	for index, want := range [][]string{
-		{"Ваш сайт 1.1.1.1/a перестав відповідати ", "Напишемо, щойно він запрацює. [Copy] [English] [Русский] [Deutsch]"},
-		{"Your site 1.1.1.1/a stopped answering ", " [Copy] [Українська] [Русский] [Deutsch]"},
-		{"edited: Ihre Website 1.1.1.1/a ist ", " Uhr ausgefallen.", " [Copy] [English] [Українська] [Русский]"},
+		{"Ваш сайт 1.1.1.1/a перестав відповідати ", "Напишемо, щойно він запрацює. [Copy] [English] [Русский] [Deutsch] [Polski]"},
+		{"Your site 1.1.1.1/a stopped answering ", " [Copy] [Українська] [Русский] [Deutsch] [Polski]"},
+		{"edited: Ihre Website 1.1.1.1/a ist ", " Uhr ausgefallen.", " [Copy] [English] [Українська] [Русский] [Polski]"},
 		{"Ihre Website 1.1.1.1/a ist "},
 		{"<b>Which site is the note about?</b> [1.1.1.1/a] [1.1.1.1/b]"},
 	} {

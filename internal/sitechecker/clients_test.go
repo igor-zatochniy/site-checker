@@ -358,18 +358,21 @@ func TestReportOfManySites(t *testing.T) {
 			"uk": {"Усі ваші сайти працювали без", "89 280 перевірок і жодної невдалої. Усі сайти відповідали швидко.", "Простій"},
 			"ru": {"Все ваши сайты работали", "89 280 проверок и ни одной неудачной. Все сайты отвечали быстро.", "Простой"},
 			"de": {"Alle Ihre Websites waren", "89.280 Prüfungen und kein einziger Fehler. Alle Websites haben auch schnell", "Ausfallzeit"},
+			"pl": {"Wszystkie Państwa strony działały", "89 280 kontroli, ani jednej nieudanej. Do tego wszystkie strony odpowiadały", "Przestój"},
 		}, nil},
 		"one fell, one is slow": {[]SiteMonth{quiet, fell, slow}, nil, map[string][]string{
 			"en": {"1 of your 3 sites went down", "blog.example.com was down for 4 minutes. It happened on 1 December at 17:44.", "An orange bar is a day with an outage."},
 			"uk": {"Збої були на 1 із 3 ваших сайтів", "blog.example.com не працював 4 хвилини. Це сталося 1 грудня о 17:44."},
 			"ru": {"Сбои были на 1 из 3 ваших сайтов", "blog.example.com не работал 4 минуты. Это случилось 1 декабря в 17:44."},
 			"de": {"Eine Ihrer 3 Websites ist", "blog.example.com war 4 Minuten nicht erreichbar. Das war am 1. Dezember um"},
+			"pl": {"Jedna z 3 Państwa stron miała", "Strona blog.example.com nie działała przez 4 minuty. Stało się to 1 grudnia o"},
 		}, nil},
 		"all fell": {[]SiteMonth{fell, sampleMonth(zone, 2)}, nil, map[string][]string{
 			"en": {"Every one of your sites went down", "3 outages. The longest one, on shop.test, lasted 11 minutes and began on 3"},
 			"uk": {"Збої були на кожному вашому"},
 			"ru": {"Сбои были на каждом вашем"},
 			"de": {"Jede Ihrer Websites ist ausgefallen"},
+			"pl": {"Każda z Państwa stron miała awarię"},
 		}, nil},
 		"two are slow": {[]SiteMonth{part, slow, third}, nil, map[string][]string{
 			"en": {"There were no outages during the", "133,920 checks and not one failure. These sites answer slowly, and that is worth fixing:"},

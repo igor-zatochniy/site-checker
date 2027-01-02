@@ -330,7 +330,7 @@ paths:
           required: true
           schema:
             type: string
-            enum: [en, uk, ru, de]
+            enum: [en, uk, ru, de, pl]
         - name: time_zone
           in: query
           description: IANA name of the client's time zone. Without it the note names no hours.
@@ -935,7 +935,7 @@ paths:
                   description: Send the reports to Telegram on the first of each month at 9:00.
                 language:
                   type: string
-                  enum: [en, uk, ru, de]
+                  enum: [en, uk, ru, de, pl]
                   description: For monitors without a client language.
                 name:
                   type: string
@@ -1083,7 +1083,7 @@ paths:
           description: Another language than the one of the client.
           schema:
             type: string
-            enum: [en, uk, ru, de]
+            enum: [en, uk, ru, de, pl]
       responses:
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -2383,7 +2383,7 @@ components:
           type: boolean
         language:
           type: string
-          enum: [en, uk, ru, de]
+          enum: [en, uk, ru, de, pl]
         name:
           type: string
         signed:
@@ -2451,7 +2451,7 @@ components:
           type: string
         language:
           type: string
-          enum: [en, uk, ru, de]
+          enum: [en, uk, ru, de, pl]
         client_id:
           type: string
           description: The client that the monitor belongs to, if any. The monitors of a client share a report.

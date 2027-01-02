@@ -223,6 +223,47 @@ var wordsOfReports = map[string]*reportWords{
 		milliseconds: "%s ms", seconds: "%s s", minutes: "%d Min.", hours: "%d Std.", hoursMinutes: "%d Std. %d Min.",
 		signature: "Geprüft mit Site Checker",
 	},
+	"pl": {
+		title: "Raport o stronie", titleOfMany: "Raport o stronach",
+		months: [12]string{"styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"},
+		days:   "%d–%d %s %d r.", span: "%d %s – %d %s %d r.", spanOfYears: "%s – %s", day: "%d %s %d r.",
+		done: "Co zrobiono", next: "Co dalej", offer: "Dalsza opieka nad stroną",
+		score: "Ocena SEO: %d na 100", scoreUp: "Ocena SEO wzrosła z %d do %d", scoreDown: "Ocena SEO spadła z %d do %d", scoreSame: "Ocena SEO bez zmian: %d na 100", scoreWas: "było %d", scoreIs: "jest %d na 100",
+		headline: reportHeadline{
+			"Państwa strona działała bez awarii", "Podczas kontroli nie było awarii", "Strona nie działała przez %s",
+			"Wszystkie Państwa strony działały bez awarii",
+			func(fell, total int) string {
+				switch fell {
+				case total:
+					return "Każda z Państwa stron miała awarię"
+				case 1:
+					return fmt.Sprintf("Jedna z %d Państwa stron miała awarię", total)
+				}
+				return fmt.Sprintf("Awarie wystąpiły na %d z %d Państwa stron", fell, total)
+			},
+		},
+		checksFine: "%s, ani jednej nieudanej.", oneFailed: "%s. Jedna była nieudana, a strona od razu znów działała.",
+		severalFailed: "%s. Nieudanych: %s, a strona za każdym razem od razu znów działała.",
+		fast:          "Do tego strona odpowiadała szybko.", slow: "Strona odpowiada wolno, warto to poprawić.",
+		oneOutage: "Stało się to %s.", outages: "%s. Najdłuższa trwała %s i zaczęła się %s.",
+		covered: "Kontrole działały przez %s czasu.",
+		uptime:  "Dostępność strony", average: "Średni czas odpowiedzi",
+		checks: "Liczba kontroli", outageCount: "Liczba awarii", downtime: "Łączny czas przestoju", longest: "Najdłuższa odpowiedź", coverage: "Pokrycie monitoringiem", pace: "Czas między kontrolami",
+		checkForms: polishPlural("kontrola", "kontrole", "kontroli"), outageForms: polishPlural("awaria", "awarie", "awarii"),
+		manyFast: "Do tego wszystkie strony odpowiadały szybko.", manySlow: "Strona %s odpowiada wolno, warto to poprawić.", manySlowSites: "Wolno odpowiadają %s, warto to poprawić.", manyOne: "Strona %s nie działała przez %s.",
+		manyOutages: "%s. Najdłuższa, na %s, trwała %s i zaczęła się %s.",
+		columns:     [5]string{"Strona", "Dostępność", "Awarie", "Przestój", "Odpowiedź"},
+		daily:       "Dzień po dniu", dailyNote: "Im wyższy słupek, tym wolniejsza odpowiedź.", outageNote: "Pomarańczowy to dzień z awarią.",
+		outageList: "Awarie", moreOutages: "Krótsze awarie, których nie ma na liście: %s.", notOver: "jeszcze trwa",
+		zone: "Strefa czasowa: %s.",
+		reasons: map[string]string{
+			"Text not found": "Brak szukanego tekstu", "Robot check": "Weryfikacja antybotowa", reasonNoAnswer: "Brak odpowiedzi", reasonNoSignal: "Brak sygnału", "Domain not found": "Nie znaleziono domeny", "Certificate problem": "Problem z certyfikatem",
+			"Connection refused": "Połączenie odrzucone", "Connection dropped": "Połączenie przerwane", "Too many redirects": "Zbyt wiele przekierowań", reasonUnknown: "Zapytanie nie powiodło się",
+		},
+		noAnswerIn: "Brak odpowiedzi przez %d s", status: "Status %d",
+		milliseconds: "%s ms", seconds: "%s s", minutes: "%d min", hours: "%d godz.", hoursMinutes: "%d godz. %d min",
+		signature: "Sprawdzono w Site Checker",
+	},
 }
 
 const (

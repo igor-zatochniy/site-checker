@@ -54,6 +54,11 @@ func TestClientNotes(t *testing.T) {
 		{"en", quiet, kyiv, "Your site kvitka-shop.example is working. In the last 30 days we checked it 43,102 times, and it answered 99.97% of the time."},
 		{"uk", quiet, kyiv, "Ваш сайт kvitka-shop.example працює. За останні 30 днів ми перевірили його 43\u00a0102 рази, доступність – 99,97%."},
 		{"de", quiet, kyiv, "Ihre Website kvitka-shop.example ist erreichbar. In den letzten 30 Tagen haben wir sie 43.102 Mal geprüft, die Verfügbarkeit lag bei 99,97\u00a0%."},
+		{"pl", down, kyiv, "Państwa strona kvitka-shop.example przestała odpowiadać dzisiaj o 11:05. Zauważyliśmy to od razu i już nad tym pracujemy. Damy znać, gdy tylko znów zacznie działać."},
+		{"pl", unnoticed, kyiv, "Państwa strona kvitka-shop.example przestała odpowiadać 15 grudnia o 02:05. Już nad tym pracujemy. Damy znać, gdy tylko znów zacznie działać."},
+		{"pl", night, kyiv, "Państwa strona kvitka-shop.example znowu działa. Nie odpowiadała przez 44 minuty, dzisiaj od 02:05 do 02:49. Nadal ją obserwujemy."},
+		{"pl", midnight, kyiv, "Państwa strona kvitka-shop.example znowu działa. Nie odpowiadała przez 1 godz. 10 min, od 23:50 25 grudnia do 01:00 26 grudnia. Nadal ją obserwujemy."},
+		{"pl", quiet, kyiv, "Państwa strona kvitka-shop.example działa. W ciągu ostatnich 30 dni sprawdziliśmy ją 43\u00a0102 razy, dostępność wyniosła 99,97%."},
 		{"ru", flawless, kyiv, "Ваш сайт kvitka-shop.example работает. За последние 30 дней мы проверили его 21 раз, доступность – 100%."},
 		{"uk", siteState{monitor: monitor}, kyiv, "Ваш сайт kvitka-shop.example працює. Ми й далі його перевіряємо."},
 	} {
@@ -66,7 +71,12 @@ func TestClientNotes(t *testing.T) {
 			t.Errorf("%d minutes = %q, want %q", count, got, want)
 		}
 	}
-	for want, codes := range map[string][]string{"uk": {"", "uk"}, "de": {"fr", "de-AT"}, "en": {"", "fr"}} {
+	for count, want := range map[int]string{1: "1 minutę", 2: "2 minuty", 5: "5 minut", 12: "12 minut", 21: "21 minut", 24: "24 minuty", 31: "31 minut"} {
+		if got := languageOf("pl").duration(time.Duration(count) * time.Minute); got != want {
+			t.Errorf("%d minutes = %q, want %q", count, got, want)
+		}
+	}
+	for want, codes := range map[string][]string{"uk": {"", "uk"}, "de": {"fr", "de-AT"}, "pl": {"pl-PL"}, "en": {"", "fr"}} {
 		if got := languageFor(codes...).Code; got != want {
 			t.Errorf("language for %q = %q, want %q", codes, got, want)
 		}
